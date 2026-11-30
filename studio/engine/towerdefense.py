@@ -9,8 +9,8 @@ Règles du jeu (lues dans le bundle client de Codawar) :
   powerPerLevel de puissance en plus ; un slot coûte slotBaseCost x slotCostGrowth^(n-2) ;
 - la place des tourelles compte : un tir ne touche que la portion du chemin à portée.
 
-Une vague se joue comme dans le navigateur : onStartTowerDefenseWave puis
-onFinishTowerDefenseWave. Le client n'envoie jamais l'issue, le serveur la calcule et impose
+Une vague se joue comme dans le navigateur : POST /tower-defense/waves puis
+POST /tower-defense/waves/finishes. Le client n'envoie jamais l'issue, le serveur la calcule et impose
 la durée (TOWER_DEFENSE_WAVE_NOT_FINISHED tant qu'elle n'est pas écoulée).
 
 Le « cerveau » (Brain) apprend, par compte, quelle force bat quelle vague :
@@ -32,8 +32,17 @@ from .. import config
 from .journal import audience
 from .wallet import account_key
 
-TD_FILE = "/src/modules/tower-defense/infrastructure/browser-tower-defense-gateway.telefunc.ts"
-TD_PAGE = "/tower-defense"
+# Actions -> (chemin POST, champs du corps après requestId). API REST /api/v1/tower-defense.
+TD_ACTIONS = {
+    "collect": ("/tower-defense/yield-collections", ()),
+    "place": ("/tower-defense/towers/placements", ("towerId", "slot")),
+    "remove": ("/tower-defense/towers/removals", ("towerId",)),
+    "upgrade": ("/tower-defense/towers/upgrades", ("towerId",)),
+    "slot": ("/tower-defense/slots", ("slot",)),
+    "start": ("/tower-defense/waves", ("wave", "speed", "mode")),
+    "finish": ("/tower-defense/waves/finishes", ("runId",)),
+}
+MAX_WAVE = 51  # vague finale d'un mode (record 51 = mode terminé)
 
 # Constantes du jeu (bundle client Codawar)
 YIELD_PER_JALON_H = 0.25
@@ -51,6 +60,15 @@ HISTORY_MAX = 40
 FARM_MAX = 40             # vagues de farm dont on garde le rendement mesuré
 FARM_EMA = 0.3            # poids d'une nouvelle mesure de rendement
 FARM_EXPLORE_EVERY = 15   # une vague de farm sur N teste une vague voisine
+
+
+def _normalize(data):
+    """Le record est désormais par mode (records[selectedMode]) : recopié dans recordJalon."""
+    if isinstance(data, dict):
+        recs, mode = data.get("records"), data.get("selectedMode")
+        if isinstance(recs, dict) and mode in recs:
+            data["recordJalon"] = recs.get(mode) or 0
+    return data
 
 
 def _ts(iso):
@@ -307,8 +325,15 @@ class TowerDefense:
             self._activity[account_key(cookie)] = (time.time(), text)
 
     # -- appels serveur
-    def _call(self, cookie, name, args):
-        return self.client.call(name, args, cookie, "", file=TD_FILE, page=TD_PAGE)
+    def _call(self, cookie, action, *args, request_id=None):
+        """POST d'une action Tower Defense ; la valeur (ou value.overview) est normalisée."""
+        path, fields = TD_ACTIONS[action]
+        body = {"requestId": request_id or str(uuid.uuid4()), **dict(zip(fields, args))}
+        res = self.client.post(path, body, cookie)
+        v = res.get("value")
+        if isinstance(v, dict):
+            _normalize(v.get("overview") if isinstance(v.get("overview"), dict) else v)
+        return res
 
     @staticmethod
     def _ok(res):
@@ -322,10 +347,10 @@ class TowerDefense:
             hit = self._cache.get(cookie)
         if hit and time.time() - hit[0] <= max_age:
             return hit[1]
-        res = self._call(cookie, "onReadTowerDefense", [])
-        if not self._ok(res):
+        res = self.client.get("/tower-defense", cookie)
+        if not self._ok(res) or not isinstance(res.get("value"), dict):
             return hit[1] if hit else None
-        data = res.get("value") or {}
+        data = _normalize(res["value"])
         self._remember(cookie, data)
         return data
 
@@ -338,12 +363,12 @@ class TowerDefense:
         with self._lock:
             self._cache.pop(cookie, None)
 
-    def _retry(self, cookie, name, args, waits, tries):
+    def _retry(self, cookie, action, args, waits, tries, request_id=None):
         """Appel répété tant que le serveur répond un code « réessayer » (waits: code -> s)."""
         res = {}
         for _ in range(tries):
-            res = self._call(cookie, name, args)
-            wait = waits.get(res.get("code")) if res.get("status") == "rejected" else None
+            res = self._call(cookie, action, *args, request_id=request_id)
+            wait = waits.get(res.get("code")) if res.get("status") != "success" else None
             if wait is None:
                 return res
             time.sleep(wait)
@@ -351,7 +376,7 @@ class TowerDefense:
 
     def collect(self, cookie):
         """Collecte les bits en attente. Renvoie la réponse telle quelle."""
-        res = self._call(cookie, "onCollectYield", [str(uuid.uuid4())])
+        res = self._call(cookie, "collect")
         self._forget(cookie)
         if self._ok(res):
             v = res.get("value") or {}
@@ -380,12 +405,12 @@ class TowerDefense:
         moving = {t["id"] for t in moves.values()}
         for s, t in current.items():  # libère les slots visés et les tourelles déplacées
             if s in moves or t["id"] in moving:
-                res = self._call(cookie, "onRemoveTower", [str(uuid.uuid4()), t["id"]])
+                res = self._call(cookie, "remove", t["id"])
                 if not self._ok(res):
                     return self.overview(cookie, max_age=0) or data
                 data = res.get("value") or data
         for s, t in moves.items():
-            res = self._call(cookie, "onPlaceTower", [str(uuid.uuid4()), t["id"], s])
+            res = self._call(cookie, "place", t["id"], s)
             if self._ok(res):
                 data = res.get("value") or data
         self.journal.log(f"Tower Defense : tourelles réorganisées (force {p_now:,.0f} -> "
@@ -408,9 +433,9 @@ class TowerDefense:
             if not best["affordable"]:
                 break  # on économise pour l'option la plus rentable
             if best["kind"] == "upgrade":
-                res = self._call(cookie, "onUpgradeTower", [str(uuid.uuid4()), best["towerId"]])
+                res = self._call(cookie, "upgrade", best["towerId"])
             else:
-                res = self._call(cookie, "onBuySlot", [str(uuid.uuid4()), best["slot"]])
+                res = self._call(cookie, "slot", best["slot"])
             if not self._ok(res):
                 self.journal.log_throttled(("td-buy",), f"Achat Tower Defense refusé : "
                                            f"{res.get('code') or res.get('message')}",
@@ -438,12 +463,12 @@ class TowerDefense:
                 return v / 1000 if "ms" in kl or v > 1000 else v
         return None
 
-    def run_wave(self, cookie, wave, speed=1, expected=None):
+    def run_wave(self, cookie, wave, speed=1, expected=None, mode="easy"):
         """Lance la vague `wave` et attend son issue. Renvoie la valeur de fin, ou None.
 
         `expected` : durée estimée (s) d'après les vagues déjà jouées. La valeur renvoyée
         porte `_secs`, la durée réelle mesurée entre le départ et la fin acceptée."""
-        start = self._retry(cookie, "onStartTowerDefenseWave", [str(uuid.uuid4()), wave, speed],
+        start = self._retry(cookie, "start", (wave, speed, mode),
                             {"TOWER_DEFENSE_WAVE_START_TOO_SOON": 1, "SERVER_UNAVAILABLE": 2}, 12)
         t0 = time.time()
         if not self._ok(start):
@@ -464,9 +489,9 @@ class TowerDefense:
         # même requestId à chaque essai, comme le navigateur : la fin n'est comptée qu'une fois
         req = str(uuid.uuid4())
         tries = max(1, int(config.TD_WAVE_MAX_WAIT / config.TD_WAVE_POLL))
-        end = self._retry(cookie, "onFinishTowerDefenseWave", [req, run_id],
+        end = self._retry(cookie, "finish", (run_id,),
                           {"TOWER_DEFENSE_WAVE_NOT_FINISHED": config.TD_WAVE_POLL,
-                           "SERVER_UNAVAILABLE": 2}, tries)
+                           "SERVER_UNAVAILABLE": 2}, tries, request_id=req)
         self._forget(cookie)
         if not self._ok(end):
             self.journal.log_throttled(("td-wave-end",), f"Fin de vague {wave} refusée : "
@@ -484,11 +509,11 @@ class TowerDefense:
         p = force(data.get("towers") or [])
         if p <= 0:
             return None
-        if not brain.lost_frontier(record + 1, p):
+        if record < MAX_WAVE and not brain.lost_frontier(record + 1, p):
             return record + 1, True
         kills = data.get("killBitsToday") or {}
         if record > 0 and (kills.get("bits") or 0) < (kills.get("maximumBits") or 0):
-            return brain.farm_wave(p, record), False
+            return brain.farm_wave(p, min(record, MAX_WAVE)), False
         return None
 
     def play(self, cookie, prefs):
@@ -513,7 +538,8 @@ class TowerDefense:
         speed = max(data.get("speeds") or [1])
         kills = data.get("killBitsToday") or {}
         self._set_activity(cookie, f"joue la vague {wave}" + (" (jalon)" if frontier else " (farm)"))
-        out = self.run_wave(cookie, wave, speed, expected=brain.duration(wave))
+        out = self.run_wave(cookie, wave, speed, expected=brain.duration(wave),
+                            mode=data.get("selectedMode") or "easy")
         if out is None:
             brain.observe(p, wave, False) if frontier else None  # évite de reboucler sur un refus
             self._set_activity(cookie, f"vague {wave} refusée")

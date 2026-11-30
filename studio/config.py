@@ -40,11 +40,10 @@ PG_RETRIES = _env_int("CODAWAR_PG_RETRIES", 15)  # la base peut démarrer après
 PG_RETRY_DELAY = 2
 
 # ---------------------------------------------------------------- Site Codawar
-TELEFUNC_HOST = "codawar.coda.school"
-TELEFUNC_PATH = "/_telefunc?_telefunc=txt"
-TELEFUNC_FILE = "/src/modules/canvas/infrastructure/browser-canvas-gateway.telefunc.ts"
-SYNC_FUNCTION = "onSynchronizePackedCanvas"  # ex-onSynchronizeCanvas (supprimée par le site)
-TELEFUNC_LOOTBOX = "/src/modules/lootbox/infrastructure/browser-lootbox-gateway.telefunc.ts"
+CODAWAR_HOST = "codawar.coda.school"
+# API REST du site (remplace telefunc depuis la mise à jour de fin 2026) :
+# GET/POST {API_PREFIX}<chemin>, corps JSON ; succès = JSON brut, refus = {"code", "message"}.
+API_PREFIX = "/api/v1"
 INVITE_TTL = 7 * 24 * 3600   # durée de validité d'un lien d'invitation (s)
 LOOT_INTERVAL = 60        # vérification des coffres disponibles (s)
 TD_INTERVAL = 600         # vérification du Tower Defense pour collecter les bits (s)

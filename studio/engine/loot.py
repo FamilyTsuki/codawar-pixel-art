@@ -1,8 +1,8 @@
 """Coffres, lootboxes, bits et outils de destruction (nouveautés Codawar).
 
-Lecture : page /coffres du site (pageContext.data.overview : bits, coffres, inventaire, prix…).
-Actions : module telefunc lootbox (onClaimDailyChest, onClaimHourlyChest, onOpenLootbox,
-onOpenLootboxes) et onUseTool du module canvas. Chaque action porte un requestId (UUID)
+Lecture : GET /lootbox (bits, coffres, inventaire, prix…) + GET /me (joueur).
+Actions : POST /lootbox/daily-chest-claims, /hourly-chest-claims, /openings,
+/batch-openings et POST /canvases/<id>/tools. Chaque action porte un requestId (UUID)
 pour que le serveur ne l'applique qu'une fois même si on la renvoie.
 """
 
@@ -11,9 +11,10 @@ import time
 import uuid
 
 from .. import config
+from ..codawar import seg
 from .journal import audience
 
-CHEST_FUNCS = {"daily": "onClaimDailyChest", "hourly": "onClaimHourlyChest"}
+CHEST_PATHS = {"daily": "/lootbox/daily-chest-claims", "hourly": "/lootbox/hourly-chest-claims"}
 CHEST_NAMES = {"daily": "coffre quotidien", "hourly": "coffre 2 h"}
 
 ITEM_NAMES = {
@@ -23,17 +24,28 @@ ITEM_NAMES = {
 }
 
 
+def _rewards(value):
+    """Gains d'une réponse : liste « rewards » ou, pour les lootboxes, runs[].stages[draws].rewards."""
+    value = value or {}
+    out = list(value.get("rewards") or [])
+    for run in value.get("runs") or []:
+        for st in (run or {}).get("stages") or []:
+            if isinstance(st, dict) and st.get("kind") == "draws":
+                out += st.get("rewards") or []
+    return out
+
+
 def describe_rewards(value):
     """Texte court des gains renvoyés par une ouverture."""
     parts = []
-    for r in (value or {}).get("rewards") or []:
+    for r in _rewards(value):
         if not isinstance(r, dict):
             continue
         item = r.get("itemId") or r.get("toolId") or r.get("towerTypeId") or r.get("kind")
-        qty = r.get("quantity") or r.get("bits") or r.get("amount")
+        qty = r.get("quantity") or r.get("bits") or r.get("amount") or r.get("convertedBits")
         name = ITEM_NAMES.get(item, item or "?")
         parts.append(f"{name}{f' ×{qty}' if qty and qty != 1 else ''}")
-    bits = (value or {}).get("bitsGained")
+    bits = (value or {}).get("bitsGained") or (value or {}).get("bonusBits")
     if bits:
         parts.append(f"{bits} bits")
     return ", ".join(parts) or "rien"
@@ -46,23 +58,29 @@ class LootService:
         self.journal = journal
         self.pacer = pacer  # cadence partagée avec les poses de pixels
         self._lock = threading.Lock()
-        self._cache = {}  # cookie -> (t, données de la page /coffres)
+        self._cache = {}  # cookie -> (t, {"overview": GET /lootbox, "player": GET /me})
 
     # -- lecture
     def overview(self, cookie, max_age=config.LOOT_CACHE_TTL):
-        """{player, overview} de la page /coffres, ou None si illisible."""
+        """{player, overview} (GET /me + GET /lootbox), ou None si illisible."""
         if not cookie:
             return None
         with self._lock:
             hit = self._cache.get(cookie)
         if hit and time.time() - hit[0] <= max_age:
             return hit[1]
-        try:
-            data = self.client.page_data(cookie, "/coffres")
-        except Exception:
-            data = None
-        if not data or "overview" not in data:
+        ov = self.client.get("/lootbox", cookie)
+        if ov.get("status") != "success" or not isinstance(ov.get("value"), dict):
             return hit[1] if hit else None
+        me = self.client.me(cookie)
+        player = me.get("value") if me.get("status") == "success" else None
+        if not isinstance(player, dict):
+            player = (hit[1].get("player") if hit else None) or {}
+        overview = ov["value"]
+        boxes = [x for x in overview.get("lootboxes") or [] if isinstance(x, dict) and x.get("price") is not None]
+        if "price" not in overview and boxes:  # l'interface affiche le prix d'une lootbox (palier le moins cher)
+            overview["price"] = min(x["price"] for x in boxes)
+        data = {"overview": overview, "player": player}
         with self._lock:
             self._cache[cookie] = (time.time(), data)
         return data
@@ -72,25 +90,35 @@ class LootService:
             self._cache.pop(cookie, None)
 
     # -- actions
-    def _call(self, cookie, name, args, file=config.TELEFUNC_LOOTBOX, page="/coffres", canvas=""):
-        res = self.client.call(name, args, cookie, canvas, file=file, page=page)
+    def _post(self, cookie, path, body):
+        res = self.client.post(path, body, cookie)
         self._forget(cookie)  # bits / inventaire ont changé
         return res
 
     def claim(self, cookie, kind):
-        res = self._call(cookie, CHEST_FUNCS[kind], [str(uuid.uuid4())])
+        res = self._post(cookie, CHEST_PATHS[kind], {"requestId": str(uuid.uuid4())})
         if res.get("status") == "success":
             self.journal.log(f"{CHEST_NAMES[kind].capitalize()} ouvert : {describe_rewards(res.get('value'))}",
                              to=audience([cookie]))
         return res
 
-    def open_lootboxes(self, cookie, many=False):
-        name = "onOpenLootboxes" if many else "onOpenLootbox"
-        res = self._call(cookie, name, [str(uuid.uuid4())])
+    def open_lootboxes(self, cookie, many=False, tier=None):
+        """Achète et ouvre une lootbox (ou une série) du palier `tier` (le moins cher par défaut)."""
+        ov = (self.overview(cookie) or {}).get("overview") or {}
+        boxes = [b for b in ov.get("lootboxes") or [] if isinstance(b, dict) and b.get("tier")]
+        if tier is None and boxes:
+            tier = min(boxes, key=lambda b: b.get("price") or 0)["tier"]
+        if not tier:
+            return {"status": "rejected", "code": "NO_LOOTBOX_TIER", "message": "palier de lootbox inconnu"}
+        pu = ov.get("powerUps") or {}
+        body = {"requestId": str(uuid.uuid4()), "tier": tier,
+                # le site renvoie les bonus affichés : le serveur refuse si l'état a changé entre-temps
+                "luckBonusPercent": (pu.get("luck") or {}).get("bonusPercent", 0),
+                "allianceLuckPoints": pu.get("allianceLuckPoints", 0),
+                "tagLuckPoints": pu.get("tagLuckPoints", 0)}
+        res = self._post(cookie, "/lootbox/batch-openings" if many else "/lootbox/openings", body)
         if res.get("status") == "success":
             v = res.get("value") or {}
-            if not many and "reward" in v:
-                v = {**v, "rewards": [v["reward"]]}
             self.journal.log(f"Lootbox{'es' if many else ''} ouverte{'s' if many else ''} : {describe_rewards(v)}",
                              to=audience([cookie]))
         return res
@@ -109,8 +137,8 @@ class LootService:
             return {"status": "rejected", "code": "PACED_OUT",
                     "message": "cadence maximale atteinte, réessaie dans un instant"}
         try:
-            res = self._call(cookie, "onUseTool", [canvas, tool, int(col), int(row), str(uuid.uuid4()), False],
-                             file=config.TELEFUNC_FILE, page=f"/canvas/{canvas}", canvas=canvas)
+            res = self._post(cookie, f"/canvases/{seg(canvas)}/tools",
+                             {"toolId": tool, "column": int(col), "row": int(row), "requestId": str(uuid.uuid4())})
         finally:
             self.pacer.release(cookie)
         code = res.get("code") or ""
@@ -142,9 +170,31 @@ class LootService:
             if ov.get("isTimedOut"):
                 continue
             for kind in ("daily", "hourly"):
-                if (ov.get(f"{kind}Chest") or {}).get("isAvailable"):
+                if _chest_ready(ov.get(f"{kind}Chest"), ov.get("serverTime")):
                     res = self.claim(cookie, kind)
                     if res.get("status") != "success":
                         self.journal.log_throttled(("coffre", kind),
                                                    f"Coffre non ouvert ({kind}) : {res.get('code') or res.get('message')}",
                                                    "warning", every=3600, to=audience([cookie]))
+
+
+def _chest_ready(chest, server_time):
+    """Coffre ouvrable : isAvailable, ou date availableAt dépassée (heure serveur)."""
+    if not isinstance(chest, dict):
+        return False
+    if chest.get("isAvailable"):
+        return True
+    if chest.get("remainingToday") == 0:
+        return False
+    at, now = _iso(chest.get("availableAt")), _iso(server_time) or time.time()
+    return at is not None and at <= now
+
+
+def _iso(v):
+    if not isinstance(v, str):
+        return None
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None

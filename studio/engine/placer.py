@@ -5,6 +5,7 @@ import threading
 import time
 
 from .. import config
+from ..codawar import seg
 from ..schedule import within_schedule
 from .journal import audience
 from .pixel_queue import bucket_of
@@ -175,8 +176,8 @@ class Placer:
         canvas, col, row = key
         color, _source, cookie = val
         to = audience([cookie])
-        # 5e argument allyOverwrite=False : on n'écrase jamais un pixel d'allié
-        res = self.client.call("onPlacePixel", [canvas, col, row, color, False], cookie, canvas)
+        # sans allyOverwrite : on n'écrase jamais un pixel d'allié (le serveur demande confirmation)
+        res = self.client.post(f"/canvases/{seg(canvas)}/pixels", {"column": col, "row": row, "color": color}, cookie)
         status, code = res.get("status"), (res.get("code") or "")
         if status == "success":
             self._on_success(key, color, cookie, res)

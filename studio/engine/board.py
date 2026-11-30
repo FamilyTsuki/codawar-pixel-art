@@ -13,7 +13,7 @@ ME = "(vous)"    # propriétaire noté localement pour nos propres poses
 
 
 def parse_board(value, t):
-    """Convertit la réponse onSynchronizePackedCanvas (cells peut être un texte JSON).
+    """Convertit la réponse GET /canvases/<id> (cells peut être un texte JSON).
 
     pixels : {(col, row): [hex, owner, protection, revision]} ; revision est incrémentée à chaque pose.
     """
@@ -88,7 +88,7 @@ class BoardCache:
         if cached and time.time() - cached["t"] <= max_age:
             return cached
         cookie = cookie or self.default_cookie()
-        res = self.client.call(config.SYNC_FUNCTION, [canvas], cookie, canvas, timeout=30)
+        res = self.client.canvas(cookie, canvas, timeout=30)
         if res.get("status") != "success":
             return cached
         board = parse_board(res["value"], time.time())

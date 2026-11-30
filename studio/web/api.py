@@ -195,7 +195,7 @@ class Api:
         if not cookie:
             return Response({"success": False, "message": "aucun cookie à tester"})
         canvas = self._canvas(req, req.body.get("canvas"))
-        res = self.engine.boards.client.call(config.SYNC_FUNCTION, [canvas], cookie, canvas, timeout=20)
+        res = self.engine.boards.client.canvas(cookie, canvas, timeout=20)
         if res.get("status") != "success":
             return Response({"success": False,
                              "message": res.get("message") or res.get("code")
@@ -331,7 +331,7 @@ class Api:
     def loot(self, req):
         data = self.engine.loot.overview(self._cookie(req), max_age=0 if req.query.get("fresh") else config.LOOT_CACHE_TTL)
         if not data:
-            return Response({"success": False, "message": "page /coffres illisible (cookie Codawar ?)"})
+            return Response({"success": False, "message": "boutique Codawar illisible (cookie Codawar ?)"})
         player = data.get("player") or {}
         return Response({"success": True, "overview": data.get("overview"),
                          "player": {k: player.get(k) for k in ("nickname", "timeout", "ban", "mustAcceptRules")},
@@ -344,7 +344,9 @@ class Api:
         return Response(self.engine.loot.claim(self._cookie(req), kind))
 
     def loot_open(self, req):
-        return Response(self.engine.loot.open_lootboxes(self._cookie(req), bool(req.body.get("many"))))
+        tier = req.body.get("tier")
+        return Response(self.engine.loot.open_lootboxes(self._cookie(req), bool(req.body.get("many")),
+                                                        tier if isinstance(tier, str) and tier else None))
 
     def tool_use(self, req):
         tool = req.body.get("tool")

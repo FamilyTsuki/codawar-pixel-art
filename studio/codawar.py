@@ -1,14 +1,16 @@
-"""Client HTTP du site Codawar."""
+"""Client HTTP du site Codawar (API REST /api/v1)."""
 
 import http.client
 import json
-import re
 import threading
 import time
+from urllib.parse import quote
 
 from . import config
 
 COOKIE_NAME = "codawar_session"
+SESSION_EXPIRED = "SESSION_EXPIRED"          # code historique, attendu par le moteur
+SERVER_UNAVAILABLE = "SERVER_UNAVAILABLE"    # 5xx : comme le client du site
 
 
 def normalize_cookie(raw):
@@ -35,35 +37,51 @@ def normalize_cookie(raw):
     return s
 
 
-class CodawarClient:
-    """Appels telefunc avec une connexion HTTPS persistante par thread."""
+def seg(value):
+    """Segment de chemin d'URL encodé (identifiant de canvas…)."""
+    return quote(str(value), safe="")
 
-    def __init__(self, host=config.TELEFUNC_HOST):
+
+class CodawarClient:
+    """Appels à l'API REST avec une connexion HTTPS persistante par thread.
+
+    Chaque appel renvoie la même forme qu'avant la migration :
+      {"status": "success", "value": <JSON>}
+      {"status": "rejected", "code": ..., "message": ..., "httpStatus": ...}  refus du serveur
+      {"status": "error", "message": ...[, "code": ...]}                     réseau / 5xx
+    """
+
+    def __init__(self, host=config.CODAWAR_HOST):
         self.host = host
         self._local = threading.local()
 
-    def call(self, name, args, cookie, canvas, timeout=15, file=None, page=None):
-        """Renvoie le champ "ret" de la réponse, ou {"status": "error", "message": ...}.
+    def get(self, path, cookie, timeout=15):
+        return self.request("GET", path, cookie, timeout=timeout)
 
-        file : module telefunc (canvas par défaut, config.TELEFUNC_LOOTBOX pour les coffres…)
-        page : chemin de la page d'origine (Referer) ; /canvas/<canvas> par défaut.
-        """
-        body = json.dumps({"file": file or config.TELEFUNC_FILE, "name": name, "args": args}).encode("utf-8")
+    def post(self, path, body, cookie, timeout=15):
+        return self.request("POST", path, cookie, body=body if body is not None else {}, timeout=timeout)
+
+    def request(self, method, path, cookie, body=None, timeout=15):
         headers = {
-            "Content-Type": "text/plain",
-            "x-telefunc-request": "txt",
+            "Accept": "application/json",
             "Origin": f"https://{self.host}",
-            "Referer": f"https://{self.host}{page or '/canvas/' + canvas}",
+            "Referer": f"https://{self.host}/",
             "Cookie": cookie,
             "User-Agent": config.USER_AGENT,
             "Connection": "keep-alive",
         }
+        data = None
+        if method != "GET":
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+            headers["x-codawar-request"] = "1"  # en-tête anti-CSRF envoyé par le site
+        url = config.API_PREFIX + path
         for attempt in range(2):  # 2e essai si la connexion réutilisée a été fermée
             try:
-                return self._post(body, headers, timeout)
+                return self._send(method, url, data, headers, timeout)
             except TimeoutError as e:
                 # pas de 2e essai : Codawar a peut-être déjà reçu la requête, la renvoyer
-                # ferait une pose de plus hors cadence (avertissement « plus de 3 pixels/s »)
+                # ferait une pose de plus hors cadence (avertissement de vitesse)
                 self._reset_connection()
                 return _error(str(e))
             except (http.client.HTTPException, OSError) as e:
@@ -73,17 +91,33 @@ class CodawarClient:
             except Exception as e:  # réponse illisible, etc.
                 return _error(str(e))
 
-    def _post(self, body, headers, timeout):
+    def _send(self, method, url, data, headers, timeout):
         conn = getattr(self._local, "conn", None)
         if conn is None:
             conn = self._local.conn = http.client.HTTPSConnection(self.host, timeout=timeout)
         conn.timeout = timeout
-        conn.request("POST", config.TELEFUNC_PATH, body=body, headers=headers)
+        conn.request(method, url, body=data, headers=headers)
         resp = conn.getresponse()
-        data = resp.read()
-        if resp.status != 200:
-            return _error(f"HTTP {resp.status}: {resp.reason}")
-        return json.loads(data.decode("utf-8")).get("ret", {})
+        raw = resp.read()
+        try:
+            payload = json.loads(raw.decode("utf-8")) if raw else None
+        except ValueError:
+            payload = None
+        if 200 <= resp.status < 300:
+            return {"status": "success", "value": payload}
+        p = payload if isinstance(payload, dict) else {}
+        code = p.get("code") if isinstance(p.get("code"), str) else ""
+        message = p.get("message") if isinstance(p.get("message"), str) else ""
+        if resp.status >= 500:
+            return {"status": "error", "code": code or SERVER_UNAVAILABLE, "httpStatus": resp.status,
+                    "message": message or f"HTTP {resp.status}: {resp.reason}"}
+        if resp.status == 401 or code == "unauthenticated":
+            code = SESSION_EXPIRED
+            message = message or "session Codawar expirée : reconnectez-vous et recollez le cookie"
+        elif resp.status == 429 and not code:
+            code = "PLACEMENT_RATE_LIMITED"
+        return {"status": "rejected", "code": code or f"HTTP_{resp.status}", "httpStatus": resp.status,
+                "message": message or f"HTTP {resp.status}: {resp.reason}"}
 
     def _reset_connection(self):
         conn = getattr(self._local, "conn", None)
@@ -94,42 +128,14 @@ class CodawarClient:
                 pass
         self._local.conn = None
 
-    def canvas_page(self, cookie, canvas):
-        """HTML de la page d'un canvas (contient le pageContext)."""
-        return self.page(cookie, f"/canvas/{canvas}")
+    # -- raccourcis
+    def canvas(self, cookie, canvas, timeout=30):
+        """Canvas complet : pixels (format packed), zones, wallet, closure…"""
+        return self.get(f"/canvases/{seg(canvas)}", cookie, timeout=timeout)
 
-    def page(self, cookie, path):
-        conn = http.client.HTTPSConnection(self.host, timeout=15)
-        try:
-            conn.request("GET", path, headers={"Cookie": cookie, "User-Agent": "Mozilla/5.0"})
-            return conn.getresponse().read().decode("utf-8", "replace")
-        finally:
-            conn.close()
-
-    def page_data(self, cookie, path):
-        """Champ "data" du pageContext d'une page du site (dates « !Date:… » converties en texte ISO)."""
-        return page_context_data(self.page(cookie, path))
-
-
-def page_context_data(html):
-    for m in re.finditer(r'<script[^>]*type="application/json"[^>]*>(.*?)</script>', html, re.S):
-        try:
-            ctx = json.loads(m.group(1))
-        except ValueError:
-            continue
-        if isinstance(ctx, dict) and isinstance(ctx.get("data"), dict):
-            return _strip_dates(ctx["data"])
-    return None
-
-
-def _strip_dates(o):
-    if isinstance(o, dict):
-        return {k: _strip_dates(v) for k, v in o.items()}
-    if isinstance(o, list):
-        return [_strip_dates(v) for v in o]
-    if isinstance(o, str) and o.startswith("!Date:"):
-        return o[6:]
-    return o
+    def me(self, cookie):
+        """Joueur connecté : nickname, role, ban, timeout, mustAcceptRules…"""
+        return self.get("/me", cookie)
 
 
 def _error(message):
@@ -154,39 +160,39 @@ class CanvasDirectory:
     def nickname(self, cookie):
         return self._nick.get(cookie)
 
-    def list(self, cookie, canvas):
-        """Liste lue dans le pageContext de la page du site (cache partagé)."""
+    def list(self, cookie, canvas=None):
+        """Liste GET /canvases (cache partagé) ; apprend au passage le pseudo du cookie."""
+        if cookie not in self._nick:
+            self._learn_nickname(cookie)
         if self._cache["list"] and time.time() - self._cache["t"] < self.ttl:
             return self._cache["list"]
-        try:
-            html = self.client.canvas_page(cookie, canvas)
-        except Exception:
-            return self._cache["list"]
-        self._learn_nickname(cookie, html)
-        found = _parse_canvases(html)
+        res = self.client.get("/canvases", cookie)
+        found = _parse_canvases(res.get("value")) if res.get("status") == "success" else None
         if found is None:
             return self._cache["list"]
         self._cache.update(t=time.time(), list=found)
         return found
 
-    def learn_async(self, cookie, canvas):
+    def learn_async(self, cookie, canvas=None):
         """Apprend le pseudo d'un cookie en tâche de fond."""
         threading.Thread(target=self.list, args=(cookie, canvas), daemon=True).start()
 
-    def _learn_nickname(self, cookie, html):
-        m = re.search(r'"nickname":"([^"]{1,40})"', html)
-        if m:
-            self._nick[cookie] = m.group(1)
+    def _learn_nickname(self, cookie):
+        try:
+            res = self.client.me(cookie)
+        except Exception:
+            return
+        if res.get("status") == "success":
+            nick = (res.get("value") or {}).get("nickname")
+            if isinstance(nick, str) and nick:
+                self._nick[cookie] = nick[:40]
 
 
-def _parse_canvases(html):
-    marker = '"canvases":'
-    i = html.find(marker + "[")
-    if i < 0:
+def _parse_canvases(value):
+    if isinstance(value, dict):  # tolère {"canvases": [...]}
+        value = value.get("canvases")
+    if not isinstance(value, list):
         return None
-    try:
-        arr, _ = json.JSONDecoder().raw_decode(html, i + len(marker))
-        return [{"id": c["id"], "name": c.get("name") or c["id"], "archived": bool(c.get("isArchived")),
-                 "unlimited": bool(c.get("hasUnlimitedCredits"))} for c in arr if c.get("id")]
-    except Exception:
-        return None
+    return [{"id": c["id"], "name": c.get("name") or c["id"], "archived": bool(c.get("isArchived")),
+             "unlimited": bool(c.get("hasUnlimitedCredits"))}
+            for c in value if isinstance(c, dict) and c.get("id")]
