@@ -5731,12 +5731,14 @@ CODA</textarea
               maxX = -Infinity,
               maxY = -Infinity;
             for (const f of loaded) {
+              const fx0 = f.x0 ?? 0,
+                fy0 = f.y0 ?? 0;
               for (let y = 0; y < f.h; y++) {
                 const row = y * f.w;
                 for (let x = 0; x < f.w; x++) {
                   if (f.idx[row + x] !== 0) {
-                    const ax = f.x0 + x,
-                      ay = f.y0 + y;
+                    const ax = fx0 + x,
+                      ay = fy0 + y;
                     if (ax < minX) minX = ax;
                     if (ax > maxX) maxX = ax;
                     if (ay < minY) minY = ay;
@@ -5752,24 +5754,30 @@ CODA</textarea
               h = maxY - minY + 1;
             } else {
               const last = loaded[loaded.length - 1];
-              x0 = last.x0;
-              y0 = last.y0;
+              x0 = last.x0 ?? 0;
+              y0 = last.y0 ?? 0;
               w = last.w;
               h = last.h;
             }
           }
           const pal = new Uint8Array(768);
-          for (let i = 0; i < Math.min(256, S.tlRgb.length); i++) {
+          for (let i = 0; i < Math.min(255, S.tlRgb.length); i++) {
             pal[i * 3] = S.tlRgb[i][0];
             pal[i * 3 + 1] = S.tlRgb[i][1];
             pal[i * 3 + 2] = S.tlRgb[i][2];
           }
+          // Couleur hors-canvas (zones pas encore ouvertes au début) : fond sombre #0c0d10 au lieu de blanc
+          const bgIdx = Math.min(255, S.tlRgb.length);
+          pal[bgIdx * 3] = 12;
+          pal[bgIdx * 3 + 1] = 13;
+          pal[bgIdx * 3 + 2] = 16;
           const frameIndices = [];
           for (let i = 0; i < loaded.length; i++) {
             const f = loaded[i];
             const buf = new Uint8Array(w * h);
-            const ox = f.x0 - x0,
-              oy = f.y0 - y0;
+            buf.fill(bgIdx);
+            const ox = (f.x0 ?? 0) - x0,
+              oy = (f.y0 ?? 0) - y0;
             for (let y = 0; y < h; y++) {
               const fy = y - oy;
               if (fy < 0 || fy >= f.h) continue;
