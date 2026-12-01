@@ -5682,7 +5682,7 @@ CODA</textarea
         out.push(0);
         return new Uint8Array(out);
       }
-      function encodeGif(w, h, palette768, frameIndices, delayCs) {
+      function encodeGif(w, h, palette768, frameIndices, delayCs, transIdx = -1) {
         const u16 = (v) => [v & 255, (v >> 8) & 255];
         const parts = [
           new Uint8Array([
@@ -5698,7 +5698,9 @@ CODA</textarea
             0x32, 0x2e, 0x30, 0x03, 0x01, 0x00, 0x00, 0x00,
           ]),
         ];
-        const gce = new Uint8Array([0x21, 0xf9, 0x04, 0x00, ...u16(delayCs), 0x00, 0x00]);
+        const gceFlags = transIdx >= 0 ? 0x09 : 0x00; // disposal 2 + transparent flag
+        const gceTrans = transIdx >= 0 ? transIdx & 255 : 0x00;
+        const gce = new Uint8Array([0x21, 0xf9, 0x04, gceFlags, ...u16(delayCs), gceTrans, 0x00]);
         const desc = new Uint8Array([0x2c, 0, 0, 0, 0, ...u16(w), ...u16(h), 0x00]);
         for (const idx of frameIndices) {
           parts.push(gce, desc, gifLzwEncode(idx));
@@ -5797,7 +5799,7 @@ CODA</textarea
           btn.textContent = "Encodage…";
           await new Promise((r) => setTimeout(r, 0));
           const delayCs = Math.max(2, Math.round((+$("tlSpeed").value || 350) / 10));
-          const blob = encodeGif(w, h, pal, frameIndices, delayCs);
+          const blob = encodeGif(w, h, pal, frameIndices, delayCs, bgIdx);
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
           a.href = url;
