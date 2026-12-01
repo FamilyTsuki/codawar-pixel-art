@@ -1589,6 +1589,13 @@ CODA</textarea
 
       <aside id="side">
         <div class="tab" data-tab="draw">
+          <section id="snapBar" hidden style="border-color: var(--warn)">
+            <h2 style="color: var(--warn)">
+              Instantané <span class="grow"></span
+              ><button id="snapExit">Revenir au canvas actuel</button>
+            </h2>
+            <div class="hint" id="snapInfo"></div>
+          </section>
           <section>
             <h2>
               Couleur <span class="grow"></span><span id="cur"></span
@@ -1764,6 +1771,9 @@ CODA</textarea
               <label class="hint" title="Le blanc et les cases vides sont enregistrés pareil dans les instantanés : à cocher si le dessin contenait du blanc">
                 <input type="checkbox" id="tlWhite" /> inclure le blanc
               </label>
+              <button id="tlEdit" title="Affiche cet instantané dans l'éditeur (zoom) : « Copier du canvas » y copie exactement la partie voulue">
+                Ouvrir dans l'éditeur
+              </button>
               <button id="tlSelAll" title="Oublier la zone : tout le canvas">Tout</button>
               <button id="tlToLayer" title="Crée un calque avec cette image : active-le pour que la garde le maintienne">
                 Calque depuis l'instantané
@@ -2963,7 +2973,8 @@ CODA</textarea
           );
         }
         sctx.setTransform(z, 0, 0, z, x, y);
-        sctx.drawImage(S.boardImg, S.board.x0, S.board.y0);
+        if (S.snap) sctx.drawImage(S.snap.img, S.snap.x0, S.snap.y0); // instantané à restaurer
+        else sctx.drawImage(S.boardImg, S.board.x0, S.board.y0);
         for (const l of S.layers) {
           if (l.canvas !== S.canvas || !l.visible) continue;
           const im = layerImg(l);
@@ -3434,15 +3445,26 @@ CODA</textarea
         if (!cells.length) return;
         const x0 = Math.min(a[0], b[0]),
           y0 = Math.min(a[1], b[1]);
+        // source : l'instantané ouvert depuis l'Historique, sinon le canvas actuel
+        const snap = S.snap,
+          colorAt = snap ? snapColor : boardColor;
         // les cases vides ne sont pas copiées (sinon le calque les « protégerait » en blanc)
         newLayer(
-          `Copie ${x0},${y0}`,
+          snap
+            ? `Restauration ${new Date(snap.t * 1000).toLocaleString("fr")}`
+            : `Copie ${x0},${y0}`,
           x0,
           y0,
           cells
-            .filter(([c, r]) => boardColor(c, r))
-            .map(([c, r]) => [c - x0, r - y0, boardColor(c, r)]),
+            .filter(([c, r]) => colorAt(c, r))
+            .map(([c, r]) => [c - x0, r - y0, colorAt(c, r)]),
         );
+        if (snap) {
+          exitSnap(); // retour au canvas actuel : on voit le calque par-dessus
+          setTool("select");
+          toast("Partie restaurée en calque : « Activer » pour la reposer et la protéger");
+          return;
+        }
         setTool("move");
         toast(
           `Zone copiée (${cells.length} px) : déplace-la, ou « Activer » pour la protéger telle quelle`,
@@ -5610,6 +5632,51 @@ CODA</textarea
         tlDrag = null;
       });
       $("tlWhite").onchange = updateTlSelInfo;
+
+      // instantané ouvert dans l'éditeur : affiché à la place du canvas, source de « Copier du canvas »
+      S.snap = null;
+      function snapColor(c, r) {
+        const s = S.snap;
+        if (!s) return null;
+        const x = c - s.x0,
+          y = r - s.y0;
+        if (x < 0 || y < 0 || x >= s.w || y >= s.h) return null;
+        const v = s.idx[y * s.w + x];
+        if (v === 0 && !s.white) return null; // 0 = blanc OU vide
+        return S.tlPal[v] || null;
+      }
+      function exitSnap() {
+        S.snap = null;
+        $("snapBar").hidden = true;
+        draw();
+      }
+      $("snapExit").onclick = exitSnap;
+      $("tlEdit").onclick = () => {
+        const f = tlFrame();
+        if (!f) return toast("Aucun instantané affiché");
+        if (!S.board) return toast("Canvas pas chargé");
+        const img = document.createElement("canvas");
+        img.width = f.w;
+        img.height = f.h;
+        const ctx = img.getContext("2d"),
+          id = ctx.createImageData(f.w, f.h),
+          white = $("tlWhite").checked;
+        for (let p = 0; p < f.w * f.h; p++) {
+          const v = f.idx[p];
+          if (v === 0 && !white) continue; // vide : transparent (damier dessous)
+          const [r, g, b] = S.tlRgb[v] || [255, 255, 255];
+          id.data.set([r, g, b, 255], p * 4);
+        }
+        ctx.putImageData(id, 0, 0);
+        S.snap = { t: f.t, x0: f.x0, y0: f.y0, w: f.w, h: f.h, idx: f.idx, white, img };
+        $("snapInfo").textContent =
+          `Instantané du ${new Date(f.t * 1000).toLocaleString("fr")} affiché. Zoome sur ton dessin, ` +
+          `puis glisse avec « Copier du canvas » (S) pour ne restaurer que cette partie.`;
+        $("snapBar").hidden = false;
+        setTab("draw");
+        setTool("select");
+        draw();
+      };
       $("tlSelAll").onclick = () => {
         S.tlSel = null;
         drawTlSel();
