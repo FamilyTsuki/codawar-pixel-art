@@ -1809,6 +1809,7 @@ CODA</textarea
               ><select id="sOrder">
                 <option value="rows">ligne par ligne</option>
                 <option value="random">aléatoire</option>
+                <option value="borders">bordures d'abord (contour)</option>
               </select>
             </div>
             <div class="row">
@@ -3285,6 +3286,40 @@ CODA</textarea
           return [c, r, h];
         });
       }
+      function borderDepths(coords) {
+        // Distance de chaque pixel au contour extérieur du dessin (0 = bordure)
+        const shape = new Set(coords.map(([c, r]) => `${c},${r}`));
+        const depth = new Map();
+        const q = [];
+        for (const [c, r] of coords) {
+          if (
+            !shape.has(`${c - 1},${r}`) ||
+            !shape.has(`${c + 1},${r}`) ||
+            !shape.has(`${c},${r - 1}`) ||
+            !shape.has(`${c},${r + 1}`)
+          ) {
+            const k = `${c},${r}`;
+            depth.set(k, 0);
+            q.push([c, r, 0]);
+          }
+        }
+        for (let head = 0; head < q.length; head++) {
+          const [c, r, d] = q[head];
+          for (const [nc, nr] of [
+            [c - 1, r],
+            [c + 1, r],
+            [c, r - 1],
+            [c, r + 1],
+          ]) {
+            const k = `${nc},${nr}`;
+            if (shape.has(k) && !depth.has(k)) {
+              depth.set(k, d + 1);
+              q.push([nc, nr, d + 1]);
+            }
+          }
+        }
+        return depth;
+      }
       function poseLayer(l, protect) {
         // protect = Activer (pose + protection), sinon pose 1 fois
         snapshotBefore(l);
@@ -3292,15 +3327,28 @@ CODA</textarea
           l.active = true;
           saveLayer(l, true);
         } else {
-          const px = [];
+          const px = [],
+            all = [];
           for (const [k, h] of layerMap(l)) {
             const [dx, dy] = k.split(",").map(Number),
               c = l.x + dx,
               r = l.y + dy;
-            if (inBoard(c, r) && boardColor(c, r) !== h) px.push([c, r, h]);
+            if (inBoard(c, r)) {
+              all.push([c, r]);
+              if (boardColor(c, r) !== h) px.push([c, r, h]);
+            }
           }
           if (S.statusOrder === "random") px.sort(() => Math.random() - 0.5);
-          else px.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+          else if (S.statusOrder === "borders" && px.length) {
+            const depths = borderDepths(all);
+            px.sort(
+              (a, b) =>
+                (depths.get(`${a[0]},${a[1]}`) ?? 0) -
+                  (depths.get(`${b[0]},${b[1]}`) ?? 0) ||
+                a[1] - b[1] ||
+                a[0] - b[0],
+            );
+          } else px.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
           post("/api/place", { canvas: l.canvas, pixels: px, front: false });
           saveLayer(l, true);
         }

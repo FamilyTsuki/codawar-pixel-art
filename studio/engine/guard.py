@@ -11,6 +11,26 @@ from .journal import audience
 from .pixel_queue import SOURCE_LAYER
 
 
+def border_depths(coords):
+    """Distance de chaque pixel au contour extérieur du dessin (0 = bordure/contour)."""
+    shape = set(coords)
+    depth = {}
+    q = collections.deque()
+    for c, r in shape:
+        if ((c - 1, r) not in shape or (c + 1, r) not in shape
+                or (c, r - 1) not in shape or (c, r + 1) not in shape):
+            depth[(c, r)] = 0
+            q.append((c, r))
+    while q:
+        c, r = q.popleft()
+        d = depth[(c, r)] + 1
+        for nc, nr in ((c - 1, r), (c + 1, r), (c, r - 1), (c, r + 1)):
+            if (nc, nr) in shape and (nc, nr) not in depth:
+                depth[(nc, nr)] = d
+                q.append((nc, nr))
+    return depth
+
+
 def build_target(layers, board):
     """Pixels voulus par les calques : ({(c, r): hex}, {(c, r): id du calque}).
 
@@ -133,7 +153,7 @@ class Guard:
             return bool(o) and o[1] not in ours
 
         self._detect_vandalism(canvas, layers, pixels, target, owner_of, attacked, now)
-        self._enqueue(canvas, todo, owner_of, cookies_of, attacked)
+        self._enqueue(canvas, todo, owner_of, cookies_of, attacked, target)
         return missing
 
     def _detect_vandalism(self, canvas, layers, pixels, target, owner_of, attacked, now):
@@ -187,10 +207,14 @@ class Guard:
         total = sum(weights) or 1.0
         return [(ck, w / total) for ck, w in zip(cookies, weights)]
 
-    def _enqueue(self, canvas, todo, owner_of, cookies_of, attacked):
-        """Pixels attaqués en tête de file, puis ordre ligne par ligne (ou aléatoire)."""
-        if self.settings().get("order") == "random":
+    def _enqueue(self, canvas, todo, owner_of, cookies_of, attacked, target=()):
+        """Pixels attaqués en tête de file, puis ordre choisi (ligne, aléatoire ou bordures)."""
+        order = self.settings().get("order")
+        if order == "random":
             random.shuffle(todo)
+        elif order == "borders" and todo:
+            depths = border_depths(target)
+            todo.sort(key=lambda p: (depths.get((p[0], p[1]), 0), p[1], p[0]))
         else:
             todo.sort(key=lambda p: (p[1], p[0]))
         todo.sort(key=lambda p: 0 if attacked(p[0], p[1]) else 1)

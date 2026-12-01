@@ -94,7 +94,7 @@ DEFAULT_SETTINGS = {
     "canvas": DEFAULT_CANVAS,
     "guardInterval": 8,       # relecture normale du canvas
     "defendInterval": 2,      # relecture rapide tant qu'un calque est attaqué
-    "order": "rows",          # rows | random
+    "order": "rows",          # rows | random | borders
     "scheduleOn": False,      # minuteur de pose : ne poser que dans une plage horaire
     "scheduleFrom": "00:00",
     "scheduleTo": "23:59",
