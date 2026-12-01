@@ -1747,6 +1747,13 @@ CODA</textarea
                 <option value="120">rapide</option>
                 <option value="40">très rapide</option>
               </select>
+              <label class="hint" title="Regroupe visuellement les instantanés consécutifs ayant moins de N pixels modifiés (sans modifier la sauvegarde)">
+                <input type="checkbox" id="tlGroup" checked /> Regrouper (&ge;
+                <input type="number" id="tlMinDiff" min="1" max="5000" value="5" style="width: 54px" /> px)
+              </label>
+              <button id="tlGif" title="Exporte le timelapse affiché (ou la zone sélectionnée) en GIF animé">
+                Exporter GIF
+              </button>
             </div>
             <canvas id="tlCanvas" class="hist-canvas"></canvas>
             <div class="row" style="margin-top: 8px">
@@ -5507,35 +5514,79 @@ CODA</textarea
             ? ""
             : `${hot} case(s) modifiée(s) · ${changes} changement(s) · max ${max} ${span}`;
       }
-      async function loadTimelapse() {
-        busy("dotsHist", true);
-        try {
-          const d = await fetch(
-            "/api/timelapse?canvas=" + encodeURIComponent(S.canvas),
-          ).then((r) => r.json());
-          S.tlFrames = d.frames || [];
-          S.tlPal = (d.palette || []).map((hx) => hx.toLowerCase());
-          S.tlRgb = (d.palette || []).map((hx) => [
-            parseInt(hx.slice(1, 3), 16),
-            parseInt(hx.slice(3, 5), 16),
-            parseInt(hx.slice(5, 7), 16),
-          ]);
-          const sl = $("tlSlider");
-          sl.max = Math.max(0, S.tlFrames.length - 1);
-          sl.value = sl.max;
-          $("tlInfo").textContent = `${S.tlFrames.length} instantané(s)`;
-          if (S.tlFrames.length) renderHist(S.tlFrames.length - 1);
+      function frameDiffCount(a, b, limit) {
+        if (!a || !b) return limit;
+        if (a.w !== b.w || a.h !== b.h || a.x0 !== b.x0 || a.y0 !== b.y0) return limit;
+        const ai = a.idx,
+          bi = b.idx,
+          n = bi.length;
+        let diff = 0;
+        for (let p = 0; p < n; p++) {
+          if (ai[p] !== bi[p] && ++diff >= limit) return diff;
+        }
+        return diff;
+      }
+      async function applyTlGrouping(reRender = true) {
+        stopPlay();
+        const raw = S.tlAllFrames || [];
+        const groupOn = $("tlGroup").checked;
+        const minDiff = Math.max(1, +$("tlMinDiff").value || 5);
+        let frames = raw;
+        if (groupOn && minDiff > 1 && raw.length > 2) {
+          $("tlInfo").textContent = `Analyse de ${raw.length} instantané(s)…`;
+          await fetchFrames(raw.map((f) => f.id));
+          frames = [raw[0]];
+          let anchor = S.tlCache.get(raw[0].id);
+          for (let i = 1; i < raw.length - 1; i++) {
+            const cur = S.tlCache.get(raw[i].id);
+            if (frameDiffCount(anchor, cur, minDiff) >= minDiff) {
+              frames.push(raw[i]);
+              anchor = cur;
+            }
+          }
+          frames.push(raw[raw.length - 1]);
+        }
+        S.tlFrames = frames;
+        const sl = $("tlSlider");
+        sl.max = Math.max(0, frames.length - 1);
+        sl.value = sl.max;
+        $("tlInfo").textContent =
+          frames.length < raw.length
+            ? `${frames.length} / ${raw.length} instantané(s) (≥ ${minDiff} px)`
+            : `${raw.length} instantané(s)`;
+        if (reRender) {
+          if (frames.length) renderHist(frames.length - 1);
           else {
             const cv = $("tlCanvas");
             cv.getContext("2d").clearRect(0, 0, cv.width, cv.height);
             $("tlTime").textContent = "";
             $("heatInfo").textContent = "";
           }
+        }
+      }
+      async function loadTimelapse() {
+        busy("dotsHist", true);
+        try {
+          const d = await fetch(
+            "/api/timelapse?canvas=" + encodeURIComponent(S.canvas),
+          ).then((r) => r.json());
+          S.tlAllFrames = d.frames || [];
+          S.tlPal = (d.palette || []).map((hx) => hx.toLowerCase());
+          S.tlRgb = (d.palette || []).map((hx) => [
+            parseInt(hx.slice(1, 3), 16),
+            parseInt(hx.slice(3, 5), 16),
+            parseInt(hx.slice(5, 7), 16),
+          ]);
+          await applyTlGrouping(true);
         } catch {
         } finally {
           busy("dotsHist", false);
         }
       }
+      $("tlGroup").addEventListener("change", () => applyTlGrouping(true));
+      $("tlMinDiff").addEventListener("change", () => {
+        if ($("tlGroup").checked) applyTlGrouping(true);
+      });
       $("tlSlider").addEventListener("input", (e) => {
         stopPlay();
         renderHist(+e.target.value);
@@ -5568,6 +5619,164 @@ CODA</textarea
       $("heatRefresh").onclick = async () => {
         S.heatAll = null;
         await loadTimelapse();
+      };
+      function gifLzwEncode(indices) {
+        const out = [8]; // minCodeSize = 8 (256-color table)
+        let sub = [];
+        let acc = 0,
+          bits = 0;
+        const pushByte = (b) => {
+          sub.push(b);
+          if (sub.length === 255) {
+            out.push(255, ...sub);
+            sub = [];
+          }
+        };
+        const emit = (code, size) => {
+          acc |= code << bits;
+          bits += size;
+          while (bits >= 8) {
+            pushByte(acc & 255);
+            acc >>>= 8;
+            bits -= 8;
+          }
+        };
+        const head = new Int32Array(4096);
+        const next = new Int32Array(4096);
+        const ch = new Uint8Array(4096);
+        let codeSize = 9,
+          nextCode = 258;
+        const reset = () => {
+          head.fill(-1);
+          codeSize = 9;
+          nextCode = 258;
+        };
+        reset();
+        emit(256, codeSize);
+        let prefix = indices[0] || 0;
+        for (let i = 1; i < indices.length; i++) {
+          const k = indices[i];
+          let e = head[prefix];
+          while (e !== -1 && ch[e] !== k) e = next[e];
+          if (e !== -1) {
+            prefix = e;
+          } else {
+            emit(prefix, codeSize);
+            if (nextCode < 4096) {
+              ch[nextCode] = k;
+              next[nextCode] = head[prefix];
+              head[prefix] = nextCode;
+              nextCode++;
+              if (nextCode > 1 << codeSize && codeSize < 12) codeSize++;
+            } else {
+              emit(256, codeSize);
+              reset();
+            }
+            prefix = k;
+          }
+        }
+        emit(prefix, codeSize);
+        emit(257, codeSize);
+        if (bits > 0) pushByte(acc & 255);
+        if (sub.length) out.push(sub.length, ...sub);
+        out.push(0);
+        return new Uint8Array(out);
+      }
+      function encodeGif(w, h, palette768, frameIndices, delayCs) {
+        const u16 = (v) => [v & 255, (v >> 8) & 255];
+        const parts = [
+          new Uint8Array([
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
+            ...u16(w),
+            ...u16(h),
+            0xf7, 0x00, 0x00, // GCT flag, 8-bit, 256 colors
+          ]),
+          palette768,
+          // Netscape 2.0 loop forever
+          new Uint8Array([
+            0x21, 0xff, 0x0b, 0x4e, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45,
+            0x32, 0x2e, 0x30, 0x03, 0x01, 0x00, 0x00, 0x00,
+          ]),
+        ];
+        const gce = new Uint8Array([0x21, 0xf9, 0x04, 0x00, ...u16(delayCs), 0x00, 0x00]);
+        const desc = new Uint8Array([0x2c, 0, 0, 0, 0, ...u16(w), ...u16(h), 0x00]);
+        for (const idx of frameIndices) {
+          parts.push(gce, desc, gifLzwEncode(idx));
+        }
+        parts.push(new Uint8Array([0x3b]));
+        return new Blob(parts, { type: "image/gif" });
+      }
+      $("tlGif").onclick = async () => {
+        const frames = S.tlFrames || [];
+        if (!frames.length) return toast("Aucun instantané à exporter");
+        stopPlay();
+        const btn = $("tlGif");
+        const origLabel = btn.textContent;
+        btn.disabled = true;
+        try {
+          btn.textContent = "Chargement…";
+          await fetchFrames(frames.map((f) => f.id));
+          const loaded = frames.map((f) => S.tlCache.get(f.id)).filter(Boolean);
+          if (!loaded.length) return toast("Impossible de charger les instantanés");
+          let x0, y0, w, h;
+          if (S.tlSel) {
+            x0 = S.tlSel.c0;
+            y0 = S.tlSel.r0;
+            w = S.tlSel.c1 - S.tlSel.c0 + 1;
+            h = S.tlSel.r1 - S.tlSel.r0 + 1;
+          } else {
+            x0 = Math.min(...loaded.map((f) => f.x0));
+            y0 = Math.min(...loaded.map((f) => f.y0));
+            const x1 = Math.max(...loaded.map((f) => f.x0 + f.w));
+            const y1 = Math.max(...loaded.map((f) => f.y0 + f.h));
+            w = x1 - x0;
+            h = y1 - y0;
+          }
+          const pal = new Uint8Array(768);
+          for (let i = 0; i < Math.min(256, S.tlRgb.length); i++) {
+            pal[i * 3] = S.tlRgb[i][0];
+            pal[i * 3 + 1] = S.tlRgb[i][1];
+            pal[i * 3 + 2] = S.tlRgb[i][2];
+          }
+          const frameIndices = [];
+          for (let i = 0; i < loaded.length; i++) {
+            const f = loaded[i];
+            const buf = new Uint8Array(w * h);
+            const ox = f.x0 - x0,
+              oy = f.y0 - y0;
+            for (let y = 0; y < h; y++) {
+              const fy = y - oy;
+              if (fy < 0 || fy >= f.h) continue;
+              const dstRow = y * w,
+                srcRow = fy * f.w;
+              for (let x = 0; x < w; x++) {
+                const fx = x - ox;
+                if (fx >= 0 && fx < f.w) buf[dstRow + x] = f.idx[srcRow + fx];
+              }
+            }
+            frameIndices.push(buf);
+            if (i % 10 === 0) {
+              btn.textContent = `GIF ${i + 1}/${loaded.length}…`;
+              await new Promise((r) => setTimeout(r, 0));
+            }
+          }
+          btn.textContent = "Encodage…";
+          await new Promise((r) => setTimeout(r, 0));
+          const delayCs = Math.max(2, Math.round((+$("tlSpeed").value || 350) / 10));
+          const blob = encodeGif(w, h, pal, frameIndices, delayCs);
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `timelapse-${S.canvas || "canvas"}.gif`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          toast(`GIF exporté (${loaded.length} frames, ${w}×${h})`);
+        } catch (e) {
+          toast("Erreur export GIF : " + (e?.message || e));
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origLabel;
+        }
       };
       function loadHistory() {
         loadTimelapse();
