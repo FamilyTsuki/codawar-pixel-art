@@ -5725,12 +5725,38 @@ CODA</textarea
             w = S.tlSel.c1 - S.tlSel.c0 + 1;
             h = S.tlSel.r1 - S.tlSel.r0 + 1;
           } else {
-            x0 = Math.min(...loaded.map((f) => f.x0));
-            y0 = Math.min(...loaded.map((f) => f.y0));
-            const x1 = Math.max(...loaded.map((f) => f.x0 + f.w));
-            const y1 = Math.max(...loaded.map((f) => f.y0 + f.h));
-            w = x1 - x0;
-            h = y1 - y0;
+            // Recadre automatiquement sur la boîte englobante des pixels non vides
+            let minX = Infinity,
+              minY = Infinity,
+              maxX = -Infinity,
+              maxY = -Infinity;
+            for (const f of loaded) {
+              for (let y = 0; y < f.h; y++) {
+                const row = y * f.w;
+                for (let x = 0; x < f.w; x++) {
+                  if (f.idx[row + x] !== 0) {
+                    const ax = f.x0 + x,
+                      ay = f.y0 + y;
+                    if (ax < minX) minX = ax;
+                    if (ax > maxX) maxX = ax;
+                    if (ay < minY) minY = ay;
+                    if (ay > maxY) maxY = ay;
+                  }
+                }
+              }
+            }
+            if (minX <= maxX) {
+              x0 = minX;
+              y0 = minY;
+              w = maxX - minX + 1;
+              h = maxY - minY + 1;
+            } else {
+              const last = loaded[loaded.length - 1];
+              x0 = last.x0;
+              y0 = last.y0;
+              w = last.w;
+              h = last.h;
+            }
           }
           const pal = new Uint8Array(768);
           for (let i = 0; i < Math.min(256, S.tlRgb.length); i++) {
