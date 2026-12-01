@@ -1210,6 +1210,8 @@
       }
       .hist-canvas {
         image-rendering: pixelated;
+        touch-action: none; /* glisser = choisir une zone à restaurer */
+        cursor: crosshair;
         width: 100%;
         max-width: 560px;
         aspect-ratio: 1;
@@ -1757,12 +1759,30 @@ CODA</textarea
               ></span>
             </div>
             <div id="heatInfo" class="hint" style="margin-top: 4px"></div>
+            <div class="row" style="margin-top: 8px">
+              <label>Restaurer</label>
+              <label class="hint" title="Le blanc et les cases vides sont enregistrés pareil dans les instantanés : à cocher si le dessin contenait du blanc">
+                <input type="checkbox" id="tlWhite" /> inclure le blanc
+              </label>
+              <button id="tlSelAll" title="Oublier la zone : tout le canvas">Tout</button>
+              <button id="tlToLayer" title="Crée un calque avec cette image : active-le pour que la garde le maintienne">
+                Calque depuis l'instantané
+              </button>
+              <button id="tlPose" title="Pose tout de suite les pixels qui diffèrent du canvas actuel">
+                Poser maintenant
+              </button>
+            </div>
+            <div id="tlSelInfo" class="hint"></div>
             <div class="hint">
               Chaque image est un instantané du canvas (un nouveau seulement quand
               il a changé). La chaleur compte combien de fois chaque case a changé
               pendant l'exposition choisie, jusqu'à l'instant affiché (sombre →
               rouge → jaune → blanc). « Depuis toujours » utilise les relectures
               toutes les 15 s : plus précis, mais ne dépend pas de l'instant.
+              Pour récupérer un dessin abîmé : recule jusqu'à un instantané où il
+              était intact, glisse sur l'image pour entourer la zone, puis crée
+              un calque (maintenu par la garde une fois activé) ou pose
+              directement les pixels.
             </div>
           </section>
         </div>
@@ -5404,7 +5424,9 @@ CODA</textarea
           D[o + 2] = bl;
           D[o + 3] = 255;
         }
-        ctx.putImageData(img, 0, 0);
+        S.tlImg = img;
+        S.tlShown = i;
+        drawTlSel();
         $("tlTime").textContent = new Date(cur.t * 1000).toLocaleString("fr");
         const span =
           expo === -2
@@ -5422,6 +5444,7 @@ CODA</textarea
             "/api/timelapse?canvas=" + encodeURIComponent(S.canvas),
           ).then((r) => r.json());
           S.tlFrames = d.frames || [];
+          S.tlPal = (d.palette || []).map((hx) => hx.toLowerCase());
           S.tlRgb = (d.palette || []).map((hx) => [
             parseInt(hx.slice(1, 3), 16),
             parseInt(hx.slice(3, 5), 16),
@@ -5479,6 +5502,149 @@ CODA</textarea
       function loadHistory() {
         loadTimelapse();
       }
+
+      // --- Restauration d'un dessin depuis un instantané ---
+      S.tlSel = null; // zone choisie, coordonnées absolues {c0, r0, c1, r1} inclus ; null = tout
+      const tlFrame = () =>
+        S.tlFrames && S.tlFrames[S.tlShown]
+          ? S.tlCache.get(S.tlFrames[S.tlShown].id)
+          : null;
+      // zone de l'instantané affiché, en cases de l'image (bornée à l'image)
+      function tlSelRect(f) {
+        if (!S.tlSel) return { x: 0, y: 0, w: f.w, h: f.h };
+        const x = Math.max(0, S.tlSel.c0 - f.x0),
+          y = Math.max(0, S.tlSel.r0 - f.y0),
+          x1 = Math.min(f.w - 1, S.tlSel.c1 - f.x0),
+          y1 = Math.min(f.h - 1, S.tlSel.r1 - f.y0);
+        return { x, y, w: Math.max(0, x1 - x + 1), h: Math.max(0, y1 - y + 1) };
+      }
+      // pixels de l'instantané dans la zone : [[c, r, hex], ...] en absolu
+      function tlRestorePixels() {
+        const f = tlFrame();
+        if (!f) return [];
+        const white = $("tlWhite").checked,
+          { x, y, w, h } = tlSelRect(f),
+          px = [];
+        for (let yy = y; yy < y + h; yy++)
+          for (let xx = x; xx < x + w; xx++) {
+            const v = f.idx[yy * f.w + xx];
+            if (v === 0 && !white) continue; // 0 = blanc OU vide
+            const hx = S.tlPal[v];
+            if (hx) px.push([xx + f.x0, yy + f.y0, hx]);
+          }
+        return px;
+      }
+      // pixels à reposer : seulement ceux qui diffèrent du canvas actuel
+      function tlDiff(px) {
+        if (!S.board) return [];
+        return px.filter(([c, r, h]) => {
+          if (!inBoard(c, r)) return false;
+          const cur = boardColor(c, r);
+          if (cur == null && h === "#ffffff") return false; // case vide : rien à remettre
+          return (cur || "").toLowerCase() !== h;
+        });
+      }
+      function drawTlSel() {
+        const f = tlFrame(),
+          cv = $("tlCanvas");
+        if (!f || !S.tlImg) return;
+        const ctx = cv.getContext("2d");
+        ctx.putImageData(S.tlImg, 0, 0);
+        if (S.tlSel) {
+          const { x, y, w, h } = tlSelRect(f);
+          ctx.fillStyle = "rgba(0,0,0,0.6)"; // assombrit tout sauf la zone
+          ctx.fillRect(0, 0, f.w, y);
+          ctx.fillRect(0, y + h, f.w, f.h - y - h);
+          ctx.fillRect(0, y, x, h);
+          ctx.fillRect(x + w, y, f.w - x - w, h);
+        }
+        updateTlSelInfo();
+      }
+      function updateTlSelInfo() {
+        const f = tlFrame();
+        if (!f) return ($("tlSelInfo").textContent = "");
+        const { w, h } = tlSelRect(f),
+          px = tlRestorePixels(),
+          diff = tlDiff(px).length;
+        $("tlSelInfo").textContent =
+          `${S.tlSel ? `Zone ${w}×${h}` : "Tout le canvas"} · ${px.length} pixel(s) dans l'instantané · ` +
+          (S.board ? `${diff} différent(s) du canvas actuel` : "canvas actuel pas chargé");
+      }
+      function tlCell(ev) {
+        const f = tlFrame(),
+          cv = $("tlCanvas"),
+          r = cv.getBoundingClientRect();
+        const x = Math.floor(((ev.clientX - r.left) / r.width) * f.w),
+          y = Math.floor(((ev.clientY - r.top) / r.height) * f.h);
+        return [
+          Math.min(f.w - 1, Math.max(0, x)) + f.x0,
+          Math.min(f.h - 1, Math.max(0, y)) + f.y0,
+        ];
+      }
+      let tlDrag = null;
+      $("tlCanvas").addEventListener("pointerdown", (ev) => {
+        if (!tlFrame()) return;
+        stopPlay();
+        tlDrag = { start: tlCell(ev), moved: false };
+        $("tlCanvas").setPointerCapture(ev.pointerId);
+      });
+      $("tlCanvas").addEventListener("pointermove", (ev) => {
+        if (!tlDrag) return;
+        const [c, r] = tlCell(ev),
+          [c0, r0] = tlDrag.start;
+        if (c === c0 && r === r0 && !tlDrag.moved) return;
+        tlDrag.moved = true;
+        S.tlSel = {
+          c0: Math.min(c0, c),
+          r0: Math.min(r0, r),
+          c1: Math.max(c0, c),
+          r1: Math.max(r0, r),
+        };
+        drawTlSel();
+      });
+      $("tlCanvas").addEventListener("pointerup", () => {
+        if (tlDrag && !tlDrag.moved) {
+          S.tlSel = null; // simple clic : on oublie la zone
+          drawTlSel();
+        }
+        tlDrag = null;
+      });
+      $("tlWhite").onchange = updateTlSelInfo;
+      $("tlSelAll").onclick = () => {
+        S.tlSel = null;
+        drawTlSel();
+      };
+      $("tlToLayer").onclick = () => {
+        const f = tlFrame();
+        if (!f) return toast("Aucun instantané affiché");
+        const px = tlRestorePixels();
+        if (!px.length) return toast("Rien à restaurer dans cette zone");
+        let ox = Infinity,
+          oy = Infinity;
+        for (const [c, r] of px) {
+          if (c < ox) ox = c;
+          if (r < oy) oy = r;
+        }
+        const when = new Date(f.t * 1000).toLocaleString("fr");
+        newLayer(
+          "Restauration " + when,
+          ox,
+          oy,
+          px.map(([c, r, h]) => [c - ox, r - oy, h]),
+        );
+      };
+      $("tlPose").onclick = () => {
+        if (!tlFrame()) return toast("Aucun instantané affiché");
+        if (!S.board) return toast("Canvas pas chargé");
+        const px = tlDiff(tlRestorePixels());
+        if (!px.length) return toast("Déjà identique au canvas actuel");
+        px.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+        post("/api/place", { canvas: S.canvas, pixels: px, front: true });
+        px.forEach(([c, r, h]) => setBoardPixel(c, r, h));
+        draw();
+        toast(`Restauration : ${px.length} pixel(s) en file`);
+        updateTlSelInfo();
+      };
 
       // ------------------------------------------------------------------ Authentification
       let authMode = "login",
