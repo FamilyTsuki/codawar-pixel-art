@@ -60,6 +60,19 @@ class Layout(unittest.TestCase):
         self.assertIn("Laser", moved)                 # la réserve entre dans un slot possédé
         self.assertIsNone(moved["Laser"]["from"])
 
+    def test_placement_lists_every_owned_slot_with_an_action(self):
+        ts = [tower("weak", slot=1, dps=1), tower("strong", dps=100, type_id="laser")]
+        rows = td.advise({"towers": ts, "ownedSlots": [1, 2]}, td.Brain(), 45, 0)["placement"]
+        self.assertEqual([r["slot"] for r in rows], [1, 2])
+        acts = {r["target"]["name"]: r["action"] for r in rows if r["target"]}
+        self.assertEqual(acts["Laser"], "place")
+        self.assertEqual({r["action"] for r in rows} - {"place", "move", "keep"}, set())
+
+    def test_placement_keeps_everything_when_gain_is_tiny(self):
+        ts = [tower("a", slot=1, dps=100)]
+        rows = td.advise({"towers": ts, "ownedSlots": [1, 2]}, td.Brain(), 45, 0)["placement"]
+        self.assertEqual([r["action"] for r in rows], ["keep", "empty"])
+
     def test_no_layout_when_already_best(self):
         ts = [tower("a", slot=1, dps=100)]
         self.assertIsNone(td.advise({"towers": ts, "ownedSlots": [1]}, td.Brain(), 45, 0)["layout"])

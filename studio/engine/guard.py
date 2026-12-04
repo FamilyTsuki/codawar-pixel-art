@@ -95,12 +95,8 @@ class Guard:
             self.layer_missing = missing
 
     def layer_uids(self, layer):
-        """Comptes concernés par un calque : son auteur et les membres de son projet."""
-        uids = {layer.get("owner")}
-        project = self.store.find_project(layer.get("project")) if layer.get("project") else None
-        if project:
-            uids |= set(project.get("members", []))
-        return {u for u in uids if u}
+        """Comptes concernés par un calque : son auteur."""
+        return {layer["owner"]} if layer.get("owner") else set()
 
     def layer_audience(self, layer):
         """Public du journal pour un calque."""

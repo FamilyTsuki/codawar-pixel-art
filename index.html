@@ -249,51 +249,6 @@
         border-radius: 0 2px 2px 0;
         background: var(--acc);
       }
-      .prj {
-        border: 1px solid var(--line);
-        border-radius: 8px;
-        padding: 12px;
-        margin-bottom: 10px;
-      }
-      .prj .prj-top {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-wrap: wrap;
-      }
-      .prj .prj-top b {
-        font-size: 15px;
-      }
-      .prj .members {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        margin: 10px 0;
-      }
-      .prj .member {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 4px 10px;
-        border: 1px solid var(--line);
-        border-radius: 14px;
-        font-size: 13px;
-      }
-      .prj .member.me {
-        border-color: var(--acc-dim);
-        color: var(--acc);
-      }
-      .prj .member small {
-        color: var(--mute);
-      }
-      .prj .member button {
-        padding: 0 5px;
-        font-size: 11px;
-        line-height: 1.5;
-      }
-      .prj .no-cookie {
-        color: var(--warn);
-      }
       /* indicateur de chargement : 3 petits points qui rebondissent */
       .dots {
         display: none;
@@ -659,6 +614,18 @@
         font-size: 11px;
         color: var(--mute);
       }
+      .loot-line { display: flex; flex-wrap: wrap; gap: 6px; }
+      .td-place-wrap { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 10px; align-items: start; }
+      @media (max-width: 900px) { .td-place-wrap { grid-template-columns: 1fr; } }
+      .td-place { width: 100%; border-collapse: collapse; font-size: 12px; }
+      .td-place td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+      .td-place tr.chg td { background: rgba(255, 214, 53, 0.08); }
+      .td-place .sl { font-weight: 700; white-space: nowrap; }
+      .td-place .act { white-space: nowrap; font-weight: 600; }
+      .td-place .act.keep { color: var(--mute); }
+      .td-place .act.place, .td-place .act.move { color: #ffd635; }
+      .td-place .act.clear { color: var(--warn); }
+      .td-place small { display: block; color: var(--mute); }
       .td-plan {
         display: flex;
         flex-direction: column;
@@ -1386,8 +1353,9 @@
           <button data-tab="stats">Stats</button>
           <button data-tab="history">Historique</button>
           <button data-tab="settings">Réglages</button>
-          <button data-tab="projects">Projets</button>
+          
           <button data-tab="loot">Coffres</button>
+          <button data-tab="td">Tower Defense</button>
           <button data-tab="log">Journal</button>
         </div>
         <div class="nav-actions">
@@ -1654,9 +1622,7 @@ CODA</textarea
             <div class="row">
               <label><input type="checkbox" id="todoGroup" /> grouper par couleur</label>
               <label><input type="checkbox" id="todoShow" checked /> repérer sur la grille</label>
-              <label title="Calques de projet : la zone est découpée en bandes de lignes, une par membre"><input type="checkbox" id="todoMine" /> seulement ma part (projet)</label>
             </div>
-            <div id="todoShare" class="hint"></div>
             <div id="todoRuns" class="todo-runs"></div>
             <div id="todoList" class="todo-list"></div>
             <div class="hint">
@@ -1899,30 +1865,6 @@ CODA</textarea
           </section>
         </div>
 
-        <div class="tab" data-tab="projects">
-          <section>
-            <h2>
-              Projets de groupe <span class="grow"></span
-              ><span class="dots" id="dotsPrj"><i></i><i></i><i></i></span><button id="prjRefresh" style="padding: 3px 9px">Rafraîchir</button>
-            </h2>
-            <div class="row">
-              <input
-                id="prjName"
-                placeholder="Nom du projet (ex. Fresque CODA)"
-                style="flex: 1; min-width: 160px"
-              />
-              <button id="prjCreate" class="cta">Créer sur ce canvas</button>
-            </div>
-            <div class="hint" style="margin-top: 6px">
-              Les membres d'un projet voient et modifient les mêmes calques, et la pose
-              comme la défense puisent dans les crédits de <b>tout le groupe</b> :
-              les pixels sont répartis entre les membres au prorata de leurs crédits.
-              On entre dans un projet sur invitation du créateur.
-            </div>
-            <div id="prjList" style="margin-top: 12px"></div>
-          </section>
-        </div>
-
         <div class="tab" data-tab="loot">
           <section>
             <h2>
@@ -1931,29 +1873,20 @@ CODA</textarea
               ><button id="lootRefresh" style="padding: 3px 9px">Rafraîchir</button>
             </h2>
             <div id="lootWarn" class="hint" style="color: var(--err)"></div>
-            <div class="loot-grid">
-              <div class="loot-card">
-                <b>Coffre quotidien</b>
-                <span id="lootDaily" class="hint"></span>
-              </div>
-              <div class="loot-card">
-                <b>Coffre toutes les 2 h</b>
-                <span id="lootHourly" class="hint"></span>
-              </div>
-              <div class="loot-card">
-                <b>Lootbox</b>
-                <span id="lootPrice" class="hint"></span>
-              </div>
+            <div class="loot-line">
+              <span class="chip">Quotidien : <b id="lootDaily">–</b></span>
+              <span class="chip">2 h : <b id="lootHourly">–</b></span>
+              <span class="chip">Lootbox : <b id="lootPrice">–</b></span>
             </div>
-            <div class="hint" style="margin-top: 10px">
-              Les coffres et les lootboxes s'ouvrent sur le site : aucun programme
-              ne doit le faire à ta place (règle Codawar).
+            <div id="lootInv" class="loot-inv" style="margin-top: 8px"></div>
+            <div class="hint" style="margin-top: 6px">
+              À ouvrir sur le site (règle Codawar). Rappel quand un coffre est prêt :
+              Réglages → Alertes.
             </div>
           </section>
-          <section>
-            <h2>Inventaire</h2>
-            <div id="lootInv" class="loot-inv"></div>
-          </section>
+        </div>
+
+        <div class="tab" data-tab="td">
           <section id="tdSec">
             <h2>
               Tower Defense <span class="grow"></span
@@ -1961,56 +1894,61 @@ CODA</textarea
               ><button id="tdRefresh" style="padding: 3px 9px">Rafraîchir</button>
             </h2>
             <div id="tdWarn" class="hint" style="color: var(--err)"></div>
-
             <div class="td-kpis">
               <div class="td-kpi"><span>Solde</span><b id="tdBits">—</b><i>bits</i></div>
               <div class="td-kpi"><span>Jalon</span><b id="tdJalon">—</b><i id="tdPred"></i></div>
               <div class="td-kpi"><span>Rendement</span><b id="tdYieldH">—</b><i>bits/h</i></div>
-              <div class="td-kpi"><span>Revenu max</span><b id="tdDay">—</b><i>bits/jour</i></div>
+              <div class="td-kpi"><span>En attente</span><b id="tdPending">—</b><i id="tdCap"></i></div>
             </div>
+            <div class="td-bar" style="margin-top: 6px"><div id="tdPendBar"></div></div>
+          </section>
 
-            <div class="td-bars">
-              <div class="td-bar-row">
-                <div class="td-bar-label"><span>En attente</span><b id="tdPending">—</b></div>
-                <div class="td-bar"><div id="tdPendBar"></div></div>
-                <div class="td-bar-foot"><span id="tdCap" class="hint"></span></div>
-              </div>
-              <div class="td-bar-row">
-                <div class="td-bar-label"><span>Kills aujourd'hui</span><b id="tdKills">—</b></div>
-                <div class="td-bar td-kill"><div id="tdKillBar"></div><em id="tdKillMark"></em></div>
-                <div class="td-bar-foot"><span id="tdKillHint" class="hint"></span></div>
-              </div>
+          <section>
+            <h2>Placement conseillé <span class="grow"></span><span id="tdPlaceGain" class="chip"></span></h2>
+            <div class="td-place-wrap">
+              <div class="td-map-wrap"><svg id="tdMap" class="td-map"></svg></div>
+              <table class="td-place"><tbody id="tdPlace"></tbody></table>
             </div>
+            <div class="hint" style="margin-top: 6px">
+              Sur le site : clique la tourelle, puis « Placer dans le slot N ». Les slots
+              surlignés en jaune sont à changer.
+            </div>
+          </section>
 
-            <div class="td-map-wrap"><svg id="tdMap" class="td-map"></svg></div>
-            <div id="tdTowers" class="td-towers"></div>
+          <section>
+            <h2>Achats conseillés</h2>
+            <div id="tdPlan" class="td-plan"></div>
+            <div class="td-sub">Réserve à vendre</div>
+            <div id="tdSell" class="td-plan"></div>
+          </section>
 
-            <div class="td-pilot">
-              <div class="td-pilot-head">
-                <b>Conseiller</b>
-                <span class="hint">tu joues sur le site ; les vagues enchaînées du jeu sont permises</span>
+          <section>
+            <details>
+              <summary>Détails : kills, tourelles, modèle, réglages</summary>
+              <div class="td-bars" style="margin-top: 8px">
+                <div class="td-bar-row">
+                  <div class="td-bar-label"><span>Kills aujourd'hui</span><b id="tdKills">—</b></div>
+                  <div class="td-bar td-kill"><div id="tdKillBar"></div><em id="tdKillMark"></em></div>
+                  <div class="td-bar-foot"><span id="tdKillHint" class="hint"></span>
+                    <span class="hint">· revenu max <b id="tdDay">—</b> bits/jour</span></div>
+                </div>
               </div>
+              <div class="td-brain-stats" id="tdBrain"></div>
               <div class="td-params">
                 <label>Horizon <input type="number" id="tdHorizon" min="1" max="365" /> j</label>
                 <label>Garder <input type="number" id="tdKeep" min="0" step="10" /> bits</label>
               </div>
-              <div class="td-brain">
-                <div class="td-brain-stats" id="tdBrain"></div>
-                <div class="td-sub">Achats classés par rentabilité (amélioration, slot, fusion)</div>
-                <div id="tdPlan" class="td-plan"></div>
-                <div class="td-sub">Placement des tourelles</div>
-                <div id="tdLayout" class="td-plan"></div>
-                <div class="td-sub">Réserve à vendre</div>
-                <div id="tdSell" class="td-plan"></div>
-                <div class="td-sub">Records observés</div>
-                <div id="tdHist" class="td-hist"></div>
+              <div class="td-sub">Toutes les tourelles</div>
+              <div id="tdTowers" class="td-towers"></div>
+              <div class="td-sub">Records observés</div>
+              <div id="tdHist" class="td-hist"></div>
+              <div class="hint" style="margin-top: 8px">
+                Le conseiller lit ton Tower Defense sans jamais jouer. Il apprend de tes
+                records quelle force bat quelle vague (1 jalon = +6 bits/jour).
+                Force = dégâts/s × longueur de chemin à portée ; les auras et bonus de
+                rôle ne sont pas comptés.
               </div>
-            </div>
-            <div class="hint" style="margin-top: 8px">
-              Le conseiller lit ton Tower Defense sans jamais jouer : tu appliques ses
-              conseils sur le site. Il apprend de tes records quelle force bat quelle
-              vague, et en déduit ce que vaut chaque achat (1 jalon = +6 bits/jour).
-            </div>
+            </details>
           </section>
         </div>
 
@@ -2570,7 +2508,7 @@ CODA</textarea
         <input class="name" value="${l.name.replace(/"/g, "&quot;")}">
         ${badge}
       </div>
-      <div class="meta">${st.ok}/${st.total} corrects · pos. ${l.x}, ${l.y}${state}${prjTag(l)}</div>
+      <div class="meta">${st.ok}/${st.total} corrects · pos. ${l.x}, ${l.y}${state}</div>
       <div class="acts">
         <button data-a="active" class="${l.active ? "on" : ""}" title="Surveiller : pixels manquants et vandalisme (rien n'est posé)">${l.active ? "Surveillé" : "Surveiller"}</button>
         <button data-a="vis">${l.visible ? "Masquer" : "Afficher"}</button>
@@ -2581,7 +2519,7 @@ CODA</textarea
           <button data-a="flipv">Miroir ↕</button>
           <button data-a="resize">Taille…</button>`)}
         ${layerMenu(l, "more", "⋯", `
-          ${projectItems(l)}
+          
           <button data-a="up">Monter ↑</button>
           <button data-a="down">Descendre ↓</button>
           <button data-a="merge" title="Fusionner avec le calque juste en dessous">Fusionner ↓</button>
@@ -2602,33 +2540,6 @@ CODA</textarea
               .join("")
           : '<div class="hint">Aucun calque sur ce canvas.</div>';
         renderTodo();
-      }
-      // repère d'un calque partagé : nom du projet et nombre de membres qui le défendent
-      function prjTag(l) {
-        if (!l.project) return "";
-        const p = (S.projects || []).find((x) => x.id === l.project);
-        return p
-          ? ` · <b style="color:var(--acc)">${escHtml(p.name)}</b> (${p.members.length} membres)`
-          : " · projet partagé";
-      }
-      // entrées « Projet » du menu d'un calque : y entrer, en changer, en sortir
-      function projectItems(l) {
-        const mine = (S.projects || []).filter((p) => p.canvas === l.canvas);
-        if (!mine.length) return "";
-        const items = mine
-          .filter((p) => p.id !== l.project)
-          .map(
-            (p) =>
-              `<button data-a="toprj" data-prj="${p.id}">Mettre dans « ${escHtml(p.name)} »</button>`,
-          )
-          .join("");
-        return (
-          items +
-          (l.project
-            ? '<button data-a="toprj" data-prj="">Sortir du projet</button>'
-            : "") +
-          (items || l.project ? "<hr />" : "")
-        );
       }
       // menu déroulant d'un calque (état gardé dans S.layerMenu : la liste est souvent redessinée)
       function layerMenu(l, name, label, items, right) {
@@ -2689,22 +2600,6 @@ CODA</textarea
         if (a === "goto") {
           const im = layerImg(l);
           centerOn(l.x + im.x0 + im.w / 2, l.y + im.y0 + im.h / 2);
-        }
-        if (a === "toprj") {
-          const pid = e.target.dataset.prj || null;
-          post("/api/layers/project", { id: l.id, project: pid }).then((r) => {
-            if (r && r.success === false) return toast(r.message || "refusé");
-            l.project = pid || undefined;
-            const p = (S.projects || []).find((x) => x.id === pid);
-            toast(
-              pid
-                ? `« ${l.name} » partagé dans « ${p ? p.name : "projet"} » — crédits du groupe`
-                : `« ${l.name} » redevient personnel`,
-            );
-            loadProjects();
-            renderLayersList();
-          });
-          return;
         }
         if (a === "dup") {
           newLayer(
@@ -4378,161 +4273,6 @@ CODA</textarea
       }
       $("btnText").onclick = openText;
 
-      // ------------------------------------------------------------------ Projets de groupe
-      S.projects = [];
-      async function loadProjects() {
-        busy("dotsPrj", true);
-        try {
-          const d = await fetch("/api/projects").then((r) => r.json());
-          if (d.auth === false) return;
-          S.projects = d.projects || [];
-          renderTodo(); // « ma part » dépend des membres des projets
-          renderProjects();
-          renderLayersList(); // le menu « Projet » de chaque calque en dépend
-        } catch {
-        } finally {
-          busy("dotsPrj", false);
-        }
-      }
-      // liens d'invitation actifs d'un projet (vus par le créateur seul)
-      function linkList(p) {
-        const links = (p.links || []).filter((l) => l.valid);
-        if (!links.length) return "";
-        return (
-          '<div class="hint" style="margin-top:8px">Liens actifs :</div>' +
-          links
-            .map((l) => {
-              const url = location.origin + "/#invite=" + l.token;
-              return `<div class="row" style="gap:6px;margin-top:4px">
-      <input readonly value="${escHtml(url)}" style="flex:1;min-width:140px;font-size:12px"
-        onclick="this.select()">
-      <span class="hint">${l.uses}/${l.maxUses}</span>
-      <button data-p="copy" data-url="${escHtml(url)}">Copier</button>
-      <button data-p="revoke" data-id="${p.id}" data-token="${escHtml(l.token)}" class="danger">Révoquer</button>
-    </div>`;
-            })
-            .join("")
-        );
-      }
-      function renderProjects() {
-        if (!S.projects.length) {
-          $("prjList").innerHTML =
-            '<div class="hint">Aucun projet. Crée-en un, puis invite tes coéquipiers par leur pseudo du studio.</div>';
-          return;
-        }
-        $("prjList").innerHTML = S.projects
-          .map((p) => {
-            const members = p.members
-              .map(
-                (m) =>
-                  `<span class="member ${m.me ? "me" : ""}">${escHtml(m.username)}${
-                    m.owner ? " <small>créateur</small>" : ""
-                  }<small>${
-                    !m.hasCookie
-                      ? '<span class="no-cookie">pas de cookie</span>'
-                      : m.unlimited
-                        ? "∞"
-                        : (m.credits ?? "?") + " cr."
-                  }</small>${
-                    p.isOwner && !m.owner
-                      ? `<button data-p="kick" data-id="${p.id}" data-m="${m.id}" title="Retirer du projet">×</button>`
-                      : m.me && !m.owner
-                        ? `<button data-p="leave" data-id="${p.id}" data-m="${m.id}">quitter</button>`
-                        : ""
-                  }</span>`,
-              )
-              .join("");
-            return `<div class="prj">
-    <div class="prj-top">
-      <b>${escHtml(p.name)}</b>
-      <span class="hint">${escHtml(p.canvas)} · ${p.layers} calque(s)</span>
-      <span class="grow" style="flex:1"></span>
-      <span class="chip">groupe : <b>${p.unlimited ? "∞" : p.pooledCredits}</b> crédits</span>
-    </div>
-    <div class="members">${members}</div>
-    ${
-      p.isOwner
-        ? `<div class="row">
-      <input data-p="who" data-id="${p.id}" placeholder="pseudo à inviter" style="flex:1;min-width:140px">
-      <button data-p="invite" data-id="${p.id}">Inviter</button>
-      <button data-p="link" data-id="${p.id}">Lien d'invitation</button>
-      <button data-p="rename" data-id="${p.id}">Renommer</button>
-      <button data-p="del" data-id="${p.id}" class="danger">Supprimer</button>
-    </div>${linkList(p)}`
-        : '<div class="hint">Tu es membre : tes crédits servent à poser et défendre ce projet.</div>'
-    }
-  </div>`;
-          })
-          .join("");
-      }
-      $("prjList").addEventListener("click", async (e) => {
-        const b = e.target.closest("[data-p]");
-        if (!b) return;
-        const id = b.dataset.id,
-          act = b.dataset.p;
-        if (act === "link") {
-          const r = await post("/api/projects/link", { id, maxUses: 10 });
-          if (!r.success) return toast(r.message || "refusé");
-          const url = location.origin + "/#invite=" + r.link.token;
-          copyText(url);
-          toast("Lien d'invitation copié (valable 7 jours, 10 usages)");
-          loadProjects();
-          return;
-        }
-        if (act === "copy") {
-          copyText(b.dataset.url);
-          toast("Lien copié");
-          return;
-        }
-        if (act === "revoke") {
-          await post("/api/projects/link/revoke", { id, token: b.dataset.token });
-          toast("Lien révoqué");
-          loadProjects();
-          return;
-        }
-        if (act === "invite") {
-          const who = $("prjList")
-            .querySelector(`[data-p="who"][data-id="${id}"]`)
-            .value.trim();
-          if (!who) return toast("Indique un pseudo");
-          const r = await post("/api/projects/invite", { id, username: who });
-          toast(r.success ? `${who} ajouté au projet` : r.message || "refusé");
-        } else if (act === "kick" || act === "leave") {
-          const r = await post("/api/projects/remove", { id, member: b.dataset.m });
-          if (!r.success) return toast(r.message || "refusé");
-          toast(act === "leave" ? "Projet quitté" : "Membre retiré");
-        } else if (act === "rename") {
-          const name = prompt("Nouveau nom du projet :");
-          if (!name) return;
-          await post("/api/projects/rename", { id, name });
-        } else if (act === "del") {
-          if (S.confirmPrj !== id) {
-            S.confirmPrj = id;
-            b.textContent = "Confirmer ?";
-            b.classList.add("confirm");
-            setTimeout(() => {
-              S.confirmPrj = null;
-              renderProjects();
-            }, 5000);
-            return;
-          }
-          S.confirmPrj = null;
-          await post("/api/projects/delete", { id });
-          toast("Projet supprimé (les calques redeviennent personnels)");
-        }
-        loadProjects();
-        loadServerState();
-      });
-      $("prjCreate").onclick = async () => {
-        const name = $("prjName").value.trim();
-        if (name.length < 2) return toast("Nom trop court");
-        const r = await post("/api/projects/create", { name, canvas: S.canvas });
-        if (!r.success) return toast(r.message || "échec");
-        $("prjName").value = "";
-        toast(`Projet « ${name} » créé sur ${S.canvas}`);
-        loadProjects();
-      };
-      $("prjRefresh").onclick = loadProjects;
       $("sCookieWizard").onclick = () => openCookieWizard(false);
 
       // ------------------------------------------------------------------ Tower Defense : pilote automatique
@@ -4642,8 +4382,16 @@ CODA</textarea
         svg.setAttribute("viewBox", `0 0 ${m.w * T} ${m.h * T}`);
         const pts = m.path.map(([x, y]) => `${x * T},${y * T}`).join(" ");
         const owned = new Set(d.ownedSlots);
-        const bySlot = {};
-        d.towers.forEach((t) => t.slot != null && (bySlot[t.slot] = t));
+        const bySlot = {},
+          changed = new Set();
+        const byId = Object.fromEntries(d.towers.map((t) => [t.id, t]));
+        const plan = (d.brain || {}).placement;
+        if (plan)
+          plan.forEach((row) => {
+            if (row.target) bySlot[row.slot] = byId[row.target.id] || null;
+            if (row.action !== "keep" && row.action !== "empty") changed.add(row.slot);
+          });
+        else d.towers.forEach((t) => t.slot != null && (bySlot[t.slot] = t));
         let h = `<polyline points="${pts}" fill="none" stroke="#2a2c35" stroke-width="${T * 0.9}" stroke-linejoin="round"/>`;
         h += `<polyline points="${pts}" fill="none" stroke="#3a3d49" stroke-width="2" stroke-dasharray="6 6"/>`;
         // portées d'abord, sous les slots
@@ -4657,6 +4405,9 @@ CODA</textarea
           const x = c * T,
             y = r * T;
           const t = bySlot[n];
+          if (changed.has(n))
+            h += `<rect x="${x - 3}" y="${y - 3}" width="${T + 6}" height="${T + 6}" rx="5" fill="none" stroke="#ffd635" stroke-width="2"/>`;
+          h += `<text x="${x + 1}" y="${y - 2}" font-size="7" fill="${changed.has(n) ? "#ffd635" : "var(--mute)"}">${n}</text>`;
           if (t) {
             h += `<rect x="${x}" y="${y}" width="${T}" height="${T}" rx="3" fill="#1b1c22" stroke="var(--acc)"/>`;
             h += `<image href="${tdSprite(t.sprite)}" x="${x + 1}" y="${y + 1}" width="${T - 2}" height="${T - 2}" style="image-rendering:pixelated"><title>${escHtml(t.name)} niv. ${t.level} — slot ${n}</title></image>`;
@@ -4720,6 +4471,7 @@ CODA</textarea
         const opts = b.options || [];
         $("tdPlan").innerHTML = opts.length
           ? opts
+              .slice(0, 5)
               .map((o) => {
                 const good = o.roi >= 1;
                 const pay = o.payback != null ? `remboursé en ${tdNum(o.payback)} j` : "aucun gain prévu";
@@ -4740,16 +4492,7 @@ CODA</textarea
               })
               .join("")
           : `<div class="hint">Rien à acheter pour l'instant.</div>`;
-        const lay = b.layout;
-        $("tdLayout").innerHTML = lay
-          ? `<div class="td-opt"><span><b>Réorganiser</b>${lay.gainPercent != null ? ` : force +${tdNum(lay.gainPercent, 1)} %` : ""} · +${tdNum(lay.jalons, 2)} jalon (gratuit)</span></div>` +
-            lay.moves
-              .map(
-                (m) =>
-                  `<div class="td-opt"><span>Slot ${m.slot} ← ${escHtml(m.tower)} niv. ${m.level}</span><span class="cost">${m.from != null ? "depuis le slot " + m.from : "depuis la réserve"}</span></div>`,
-              )
-              .join("")
-          : `<div class="hint">Placement déjà optimal.</div>`;
+        renderTdPlacement(b);
         const sell = b.sell || [];
         $("tdSell").innerHTML = sell.length
           ? sell
@@ -4771,6 +4514,45 @@ CODA</textarea
               .join("")
           : `<div class="hint">Aucun nouveau record observé.</div>`;
       }
+      // Placement conseillé, slot par slot : quoi mettre où, et d'où ça vient.
+      function renderTdPlacement(b) {
+        const lay = b.layout;
+        $("tdPlaceGain").textContent = lay
+          ? (lay.gainPercent != null ? `force +${tdNum(lay.gainPercent, 1)} %` : "à remplir") +
+            ` · +${tdNum(lay.jalons, 2)} jalon · gratuit`
+          : "déjà optimal";
+        const rows = b.placement || [];
+        const tw = (x) =>
+          x ? `${escHtml(x.name)} niv. ${x.level}${x.stars ? " · " + TD_STARS[x.stars] : ""}` : "";
+        const act = (r) =>
+          ({
+            keep: "garder",
+            place: "poser",
+            move: `déplacer`,
+            clear: "retirer",
+            empty: "vide",
+          })[r.action] || r.action;
+        const why = (r) => {
+          if (r.action === "place")
+            return "depuis la réserve" + (r.current ? ` · remplace ${tw(r.current)}` : "");
+          if (r.action === "move")
+            return `depuis le slot ${r.from}` + (r.current ? ` · remplace ${tw(r.current)}` : "");
+          if (r.action === "clear") return "remettre en réserve";
+          if (r.action === "empty") return "aucune tourelle utile pour ce slot";
+          return r.target && r.target.strength != null ? `force ${tdNum(r.target.strength)}` : "";
+        };
+        $("tdPlace").innerHTML = rows.length
+          ? rows
+              .map(
+                (r) =>
+                  `<tr class="${r.action === "keep" || r.action === "empty" ? "" : "chg"}">` +
+                  `<td class="sl">Slot ${r.slot}</td>` +
+                  `<td class="act ${r.action}">${act(r)}</td>` +
+                  `<td>${r.target ? `<b>${tw(r.target)}</b>` : r.action === "clear" ? tw(r.current) : "—"}<small>${escHtml(why(r))}</small></td></tr>`,
+              )
+              .join("")
+          : `<tr><td class="hint">Aucun slot possédé.</td></tr>`;
+      }
       $("tdRefresh").onclick = () => loadTd(true);
       function tdPref(patch) {
         S.prefs = { ...(S.prefs || {}), ...patch };
@@ -4781,7 +4563,7 @@ CODA</textarea
       // compte à rebours chaque seconde, relecture toutes les 15 s quand l'onglet est visible
       let tdTick = 0;
       setInterval(() => {
-        if (!document.querySelector('.tab[data-tab="loot"]').classList.contains("sel")) return;
+        if (!document.querySelector('.tab[data-tab="td"]').classList.contains("sel")) return;
         if (S.td) renderTdLive();
         if (++tdTick % 15 === 0 && !document.hidden) loadTd(false);
       }, 1000);
@@ -4862,11 +4644,8 @@ CODA</textarea
           const l = $("log");
           l.scrollTop = l.scrollHeight;
         }
-        if (t === "projects") loadProjects();
-        if (t === "loot") {
-          loadLoot(true);
-          loadTd(true);
-        }
+        if (t === "loot") loadLoot(true);
+        if (t === "td") loadTd(true);
         if (t === "history") loadHistory();
         else stopPlay();
       }
@@ -4899,7 +4678,6 @@ CODA</textarea
         $("sVandal").value = s.vandalThreshold ?? 12;
         loadLoot(false);
         loadTd(false);
-        loadProjects();
         loadNotify();
         loadReminders();
         $("sBackend").textContent =
@@ -4954,7 +4732,7 @@ CODA</textarea
           for (const [dx, dy, h] of l.pixels) {
             const c = l.x + dx,
               r = l.y + dy;
-            if (inside(c, r)) want.set(c + "," + r, [c, r, h.toLowerCase(), l.project || null]);
+            if (inside(c, r)) want.set(c + "," + r, [c, r, h.toLowerCase()]);
           }
         const todo = [];
         for (const [k, [c, r, h]] of want) {
@@ -5079,44 +4857,6 @@ CODA</textarea
           cost: cells.reduce((s, t) => s + t.cost, 0),
         }));
       }
-      // Partage d'une zone entre membres : bandes de lignes contiguës d'autant de cases voulues.
-      // Calculé sur les cases VOULUES (pas sur ce qui manque) : le découpage ne bouge pas quand
-      // le canvas change, et chaque membre obtient le même résultat. cells : ["c,r"].
-      function splitBands(cells, k) {
-        const sorted = cells
-          .map((key) => key.split(",").map(Number))
-          .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-        const size = Math.ceil(sorted.length / Math.max(1, k));
-        const bands = [];
-        for (let i = 0; i < k; i++) {
-          const part = sorted.slice(i * size, (i + 1) * size);
-          bands.push({
-            r1: part.length ? part[0][1] : null,
-            r2: part.length ? part[part.length - 1][1] : null,
-            keys: new Set(part.map(([c, r]) => c + "," + r)),
-          });
-        }
-        return bands;
-      }
-      // Ma part de chaque projet : membres triés par pseudo (ordre identique pour tous).
-      function projectShares(want, projects) {
-        const byProject = new Map();
-        for (const [key, v] of want)
-          if (v[3]) (byProject.get(v[3]) || byProject.set(v[3], []).get(v[3])).push(key);
-        const out = [];
-        for (const [pid, cells] of byProject) {
-          const p = projects.find((x) => x.id === pid);
-          if (!p || !p.members.length) continue;
-          const members = p.members.slice().sort((a, b) => a.username.localeCompare(b.username));
-          const bands = splitBands(cells, members.length);
-          out.push({
-            project: p,
-            parts: members.map((m, i) => ({ member: m, ...bands[i] })),
-            mine: bands[members.findIndex((m) => m.me)] || null,
-          });
-        }
-        return out;
-      }
       // Boîte englobante absolue d'un calque : ce qu'il faut saisir dans le Masque du site.
       function maskBox(l) {
         let x0 = Infinity,
@@ -5159,29 +4899,7 @@ CODA</textarea
         // ordre des calques = ordre d'affichage (le dernier au-dessus)
         const ordered = S.layers.filter((l) => layers.includes(l));
         const { todo, want } = planTodo(ordered, S.board.map, inBoard);
-        let list = orderTodo(todo, S.statusOrder || "rows", [...want.keys()], $("todoGroup").checked);
-        const shares = projectShares(want, S.projects || []);
-        $("todoMine").parentElement.hidden = !shares.length;
-        $("todoShare").innerHTML = shares
-          .map(
-            (sh) =>
-              `Projet « ${escHtml(sh.project.name)} » : ` +
-              sh.parts
-                .map((pt) => {
-                  const rows = pt.r1 == null ? "rien" : pt.r1 === pt.r2 ? `ligne ${pt.r1}` : `lignes ${pt.r1}–${pt.r2}`;
-                  return pt.member.me ? `<b>toi ${rows}</b>` : `${escHtml(pt.member.username)} ${rows}`;
-                })
-                .join(" · "),
-          )
-          .join("<br>");
-        if ($("todoMine").checked && shares.length) {
-          const proj = new Set(shares.map((sh) => sh.project.id));
-          const mine = new Set(shares.flatMap((sh) => (sh.mine ? [...sh.mine.keys] : [])));
-          list = list.filter((t) => {
-            const k = t.c + "," + t.r;
-            return !proj.has(want.get(k)[3]) || mine.has(k);
-          });
-        }
+        const list = orderTodo(todo, S.statusOrder || "rows", [...want.keys()], $("todoGroup").checked);
         const st = S.status || {};
         const total = list.reduce((s, t) => s + t.cost, 0);
         const can = affordable(list, Math.max(0, st.credits || 0), !!st.unlimited);
@@ -5250,7 +4968,7 @@ CODA</textarea
         S.todoFocus = [u.c1, u.r1];
         centerOn((u.c1 + u.c2) / 2 + 0.5, (u.r1 + u.r2) / 2 + 0.5);
       });
-      ["todoScope", "todoGroup", "todoShow", "todoMine"].forEach((id) =>
+      ["todoScope", "todoGroup", "todoShow"].forEach((id) =>
         $(id).addEventListener("change", () => {
           savePref(id, $(id).type === "checkbox" ? ($(id).checked ? "1" : "0") : $(id).value);
           renderTodo();
@@ -5259,7 +4977,6 @@ CODA</textarea
       $("todoScope").value = getPref("todoScope", "sel");
       $("todoGroup").checked = getPref("todoGroup", "0") === "1";
       $("todoShow").checked = getPref("todoShow", "1") === "1";
-      $("todoMine").checked = getPref("todoMine", "0") === "1";
       $("todoMask").onclick = () => {
         const l = selLayer();
         if (!l) return toast("Sélectionne un calque");
@@ -6264,21 +5981,11 @@ CODA</textarea
       function closeModal() {
         $("modal").hidden = true;
       }
-      // jeton d'invitation dans l'URL : #invite=… ou ?invite=…
-      function inviteToken() {
-        const h = new URLSearchParams(location.hash.replace(/^#/, ""));
-        if (h.get("invite")) return h.get("invite");
-        return new URLSearchParams(location.search).get("invite") || null;
-      }
-      function clearInviteFromUrl() {
-        history.replaceState(null, "", location.pathname);
-      }
-
       // Assistant de première connexion : guide Jean pour coller son cookie Codawar.
       function openCookieWizard(force) {
         showModal("Connecte ton compte Codawar", `
           <div class="modal-note">
-            Pour poser des pixels, le studio a besoin de ton cookie de session Codawar.
+            Pour lire ta grille (en lecture seule), le studio a besoin de ton cookie de session Codawar.
             Il reste sur le serveur et ne quitte jamais ton compte.
           </div>
           <ol>
@@ -6328,81 +6035,13 @@ CODA</textarea
           toast("Cookie Codawar enregistré");
           closeModal();
           loadServerState();
-          afterCookie();
         };
-        $("mCookieSkip").onclick = () => {
-          closeModal();
-          afterCookie();
-        };
+        $("mCookieSkip").onclick = () => closeModal();
       }
 
-      // après l'assistant cookie : s'il y a une invitation en attente, on l'enchaîne
-      function afterCookie() {
-        if (S.pendingInvite) openInvite(S.pendingInvite);
-      }
-      // à l'ouverture d'une session : guider le nouveau sur le cookie, puis l'invitation
+      // à l'ouverture d'une session : guider le nouveau sur le cookie
       function onboard() {
-        const token = inviteToken();
-        if (token) S.pendingInvite = token;
-        if (!S.cookieSet) openCookieWizard(true); // pas de cookie : assistant d'abord
-        else if (token) openInvite(token);
-      }
-
-      // Invitation à un projet reçue par lien.
-      async function openInvite(token) {
-        S.pendingInvite = token;
-        const d = await fetch("/api/invite?token=" + encodeURIComponent(token)).then((r) => r.json());
-        if (!d.success) {
-          showModal("Invitation", `
-            <div class="modal-note err">${escHtml(d.message || "lien invalide")}</div>
-            <div class="modal-row"><button id="mClose" class="cta">Fermer</button></div>`);
-          $("mClose").onclick = () => {
-            S.pendingInvite = null;
-            clearInviteFromUrl();
-            closeModal();
-          };
-          return;
-        }
-        if (d.already) {
-          toast(`Tu es déjà membre de « ${d.name} »`);
-          S.pendingInvite = null;
-          clearInviteFromUrl();
-          closeModal();
-          return;
-        }
-        showModal("Invitation à un projet", `
-          <div class="modal-note">
-            Tu es invité à rejoindre <b>${escHtml(d.name)}</b> sur le canvas
-            <b>${escHtml(d.canvas)}</b> (${d.members} membre(s)).
-          </div>
-          <div class="modal-note">
-            En rejoignant, tu verras et modifieras les calques du projet, et tes
-            crédits Codawar serviront à les poser et les défendre.
-          </div>
-          <div id="mInviteNote" class="modal-note"></div>
-          <div class="modal-row">
-            <button id="mJoin" class="cta">Rejoindre</button>
-            <button id="mDecline">Non merci</button>
-          </div>`);
-        $("mJoin").onclick = async () => {
-          const r = await post("/api/invite/accept", { token });
-          if (!r.success) {
-            $("mInviteNote").textContent = r.message || "échec";
-            $("mInviteNote").className = "modal-note err";
-            return;
-          }
-          toast(`Bienvenue dans « ${r.project.name} »`);
-          S.pendingInvite = null;
-          clearInviteFromUrl();
-          closeModal();
-          loadProjects();
-          loadServerState();
-        };
-        $("mDecline").onclick = () => {
-          S.pendingInvite = null;
-          clearInviteFromUrl();
-          closeModal();
-        };
+        if (!S.cookieSet) openCookieWizard(true);
       }
 
       // ------------------------------------------------------------------ Démarrage
@@ -6420,11 +6059,8 @@ CODA</textarea
           S.prefs = me.prefs || {}; // préférences du compte (coffres auto…)
           startApp();
         } else {
-          setAuthMode(inviteToken() ? "register" : "login");
+          setAuthMode("login");
           showAuth();
-          if (inviteToken())
-            $("aErr").textContent =
-              "Crée un compte ou connecte-toi pour rejoindre le projet partagé.";
         }
       })();
     </script>

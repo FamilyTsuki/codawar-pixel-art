@@ -44,7 +44,6 @@ CODAWAR_HOST = "codawar.coda.school"
 # API REST du site (remplace telefunc depuis la mise à jour de fin 2026) :
 # GET {API_PREFIX}<chemin> ; succès = JSON brut, refus = {"code", "message"}. Lecture seule.
 API_PREFIX = "/api/v1"
-INVITE_TTL = 7 * 24 * 3600   # durée de validité d'un lien d'invitation (s)
 TD_CACHE_TTL = 120        # cache de l'état Tower Defense (s)
 TD_HORIZON_DAYS = 45      # un achat Tower Defense doit se rembourser en ce nombre de jours
 LOOT_CACHE_TTL = 120      # cache de la page /coffres (s)

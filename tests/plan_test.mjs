@@ -78,28 +78,3 @@ test("maskBox : coordonnées absolues à saisir dans le Masque du site", () => {
   assert.deepEqual(P.maskBox(l), { x: 8, y: 21, w: 6, h: 4, dx: -2, dy: 1 });
   assert.equal(P.maskBox({ x: 0, y: 0, pixels: [] }), null);
 });
-
-test("splitBands : bandes contiguës de même taille, stables, sans recouvrement", () => {
-  const S = new Function(`${block}; return { splitBands, projectShares };`)();
-  const cells = [];
-  for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) cells.push(`${c},${r}`);
-  const bands = S.splitBands(cells.slice().reverse(), 2); // l'ordre d'entrée ne compte pas
-  assert.deepEqual(bands.map((b) => [b.r1, b.r2, b.keys.size]), [[0, 1, 6], [2, 3, 6]]);
-  const all = bands.flatMap((b) => [...b.keys]);
-  assert.equal(new Set(all).size, 12);
-  const empty = S.splitBands(["0,0"], 3);
-  assert.deepEqual(empty.map((b) => b.keys.size), [1, 0, 0]);
-});
-
-test("projectShares : membres triés par pseudo, même découpage pour tous", () => {
-  const S = new Function(`${block}; return { projectShares };`)();
-  const want = new Map();
-  for (let r = 0; r < 4; r++) want.set(`0,${r}`, [0, r, "#a", "p1"]);
-  want.set("9,9", [9, 9, "#b", null]); // calque perso : hors partage
-  const proj = (meName) => [{ id: "p1", name: "Fresque", members: ["zoe", "alice"].map((u) => ({ username: u, me: u === meName })) }];
-  const forAlice = S.projectShares(want, proj("alice"))[0];
-  const forZoe = S.projectShares(want, proj("zoe"))[0];
-  assert.deepEqual([forAlice.mine.r1, forAlice.mine.r2], [0, 1]); // alice d'abord (ordre alphabétique)
-  assert.deepEqual([forZoe.mine.r1, forZoe.mine.r2], [2, 3]);
-  assert.equal(forAlice.parts.length, 2);
-});

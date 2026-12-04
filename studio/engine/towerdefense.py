@@ -326,9 +326,42 @@ def advise(data, brain, horizon_days, keep_bits):
             and not t.get("isStarter") and not t.get("isPermanent")]
     sell.sort(key=lambda o: -(o["bits"] or 0))
     record = data.get("recordJalon") or 0
-    return {"buy": buy, "layout": layout, "sell": sell,
+    current = {t["slot"]: t for t in placed if t["slot"] in owned}
+    target = best if layout else current  # en dessous de +1 % : on ne bouscule rien
+    return {"buy": buy, "layout": layout, "sell": sell, "placement": placement(owned, current, target),
             # chaque Bug paie plus à vague haute : rejouer le record (vagues enchaînées du jeu)
             "farmWave": min(record, MAX_WAVE) if record else None}
+
+
+def _brief(t, slot=None):
+    if t is None:
+        return None
+    s = slot if slot is not None else t.get("slot")
+    return {"id": t["id"], "name": _name(t), "level": t.get("level") or 1, "stars": t.get("stars") or 0,
+            "sprite": (t.get("type") or {}).get("sprite"), "rarity": t.get("rarity"),
+            "strength": round(strength(t, s)) if s is not None else None}
+
+
+def placement(owned, current, target):
+    """Disposition conseillée, slot par slot, à reproduire sur le site.
+
+    action : keep (rien à faire), place (tourelle de la réserve), move (vient d'un autre slot),
+    clear (remettre en réserve), empty (slot vide, rien à y mettre).
+    """
+    rows = []
+    for s in sorted(owned):
+        tgt, cur = target.get(s), current.get(s)
+        if tgt is None:
+            action = "clear" if cur is not None else "empty"
+        elif cur is not None and tgt["id"] == cur["id"]:
+            action = "keep"
+        elif tgt.get("slot") is None:
+            action = "place"
+        else:
+            action = "move"
+        rows.append({"slot": s, "action": action, "target": _brief(tgt, s), "current": _brief(cur),
+                     "from": tgt.get("slot") if tgt is not None else None})
+    return rows
 
 
 # ---------------------------------------------------------------- service
@@ -439,6 +472,7 @@ class TowerDefense:
                 "bitsPerDay": round((data.get("yieldPerHour") or 0) * 24 + (kills.get("maximumBits") or 0)),
                 "options": [rnd(o) for o in adv["buy"][:8]],
                 "layout": rnd(adv["layout"]) if adv["layout"] else None,
+                "placement": adv["placement"],
                 "sell": adv["sell"][:8],
                 "history": history,
             },
