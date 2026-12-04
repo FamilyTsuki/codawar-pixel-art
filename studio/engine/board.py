@@ -9,7 +9,7 @@ from ..palette import color_at
 from .wallet import account_key
 
 CELL_STRIDE = 6  # [col, row, colorIdx, ownerIdx, protection, revision]
-ME = "(vous)"    # propriétaire noté localement pour nos propres poses
+ME = "(vous)"    # ancien propriétaire local (poses de la v1), encore présent dans des données
 
 
 def parse_board(value, t):
@@ -65,6 +65,7 @@ class BoardCache:
         self.default_cookie = default_cookie  # callable -> cookie de repli
         self._lock = threading.Lock()
         self._boards = {}     # canvas -> board
+        self._fetching = {}   # canvas -> verrou : une seule lecture à la fois par canvas
         self._observers = []  # fn(canvas, board)
 
     def subscribe(self, fn):
@@ -83,30 +84,32 @@ class BoardCache:
             return set(self._boards)
 
     def fetch(self, canvas, max_age=0, cookie=None):
-        """Board de moins de max_age s, relu si besoin ; ancienne lecture (ou None) si échec."""
+        """Board de moins de max_age s, relu si besoin ; ancienne lecture (ou None) si échec.
+
+        Jamais plus d'une lecture par canvas toutes les MIN_READ_INTERVAL s, quel que soit
+        l'appelant (interface, surveillance, stats) : l'outil ne doit pas ressembler à un bot.
+        """
+        max_age = max(max_age, config.MIN_READ_INTERVAL)
         cached = self.get(canvas)
         if cached and time.time() - cached["t"] <= max_age:
             return cached
-        cookie = cookie or self.default_cookie()
-        res = self.client.canvas(cookie, canvas, timeout=30)
-        if res.get("status") != "success":
-            return cached
-        board = parse_board(res["value"], time.time())
-        board["account"] = account_key(cookie)  # compte dont le portefeuille a été lu
-        for fn in self._observers:  # avant publication : aucune pose ne modifie le board pendant ce temps
-            fn(canvas, board)
         with self._lock:
-            self._boards[canvas] = board
-        return board
-
-    def record_placement(self, canvas, col, row, color):
-        """Reporte localement une pose réussie (sans attendre la prochaine relecture)."""
-        with self._lock:
-            board = self._boards.get(canvas)
-            if not board:
-                return
-            old = board["pixels"].get((col, row))
-            board["pixels"][(col, row)] = [color, ME, old[2] if old else 0, (old[3] if old else 0) + 1]
+            lock = self._fetching.setdefault(canvas, threading.Lock())
+        with lock:
+            cached = self.get(canvas)  # un autre appelant vient peut-être de relire
+            if cached and time.time() - cached["t"] <= max_age:
+                return cached
+            cookie = cookie or self.default_cookie()
+            res = self.client.canvas(cookie, canvas, timeout=30)
+            if res.get("status") != "success":
+                return cached
+            board = parse_board(res["value"], time.time())
+            board["account"] = account_key(cookie)  # compte dont le portefeuille a été lu
+            for fn in self._observers:
+                fn(canvas, board)
+            with self._lock:
+                self._boards[canvas] = board
+            return board
 
     def is_closed(self, canvas):
         board = self.get(canvas)

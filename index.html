@@ -544,6 +544,15 @@
         gap: 8px;
         margin-bottom: 10px;
       }
+      .todo-list { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; margin-top: 6px; }
+      .todo-item { display: flex; gap: 8px; align-items: center; padding: 3px 6px; border-radius: 4px; cursor: pointer; font-variant-numeric: tabular-nums; }
+      .todo-item:hover, .todo-item.focus { background: rgba(255, 255, 255, 0.08); }
+      .todo-item.later { opacity: 0.5; }
+      .todo-item .sw { width: 12px; height: 12px; border: 1px solid #000; flex: none; }
+      .todo-item .n { min-width: 2.5em; color: var(--mut, #888); }
+      .todo-item .cost { margin-left: auto; }
+      .todo-runs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+      .todo-runs span { display: inline-flex; gap: 4px; align-items: center; padding: 2px 6px; border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; cursor: pointer; }
       .td-activity {
         font-size: 11px;
         color: var(--mute);
@@ -1356,13 +1365,8 @@
           >ouvrir sur le site</a
         >
         <span class="grow"></span>
-        <span class="chip">file <b id="hQueue">0</b></span>
-        <span class="chip">débit <b id="hRate">0</b>/s</span>
+        <span class="chip" title="Règle Codawar : aucun programme ne joue à ta place. L'outil lit et conseille, tu poses sur le site.">lecture seule</span>
         <span class="chip">solde <b id="hWallet">–</b></span>
-        <button id="btnPause">Pause</button>
-        <button id="btnClear" class="danger" title="Vider la file d'attente">
-          Vider la file
-        </button>
         <span id="hUser" class="chip" style="margin-left: 4px"></span>
         <button id="btnLogout" title="Se déconnecter">Déconnexion</button>
       </header>
@@ -1408,10 +1412,6 @@
             <button data-tool="grab" title="Copier-coller une zone du calque sélectionné (K)">Couper du calque<small>K</small></button>
             <button id="toolText" title="Écrire du texte (X)">Texte…<small>X</small></button>
           </div>
-        </div>
-        <div class="tgroup" data-group="destroy">
-          <button class="tg-btn" title="Outils de destruction (inventaire Codawar)">Casser<small>coffres</small></button>
-          <div class="tg-menu" hidden id="destroyMenu"></div>
         </div>
         <hr />
         <div class="tgroup" data-group="view">
@@ -1572,13 +1572,10 @@ CODA</textarea
             <span class="hint" id="iInfo"></span>
             <span style="flex: 1"></span>
             <button id="ibCancel" class="danger">Annuler</button>
-            <button id="ibOnce" title="Envoie une seule fois, sans protéger">
-              Poser 1×
-            </button>
             <button
               id="ibApply"
               class="cta"
-              title="Pose l'image puis la protège en continu"
+              title="Crée le calque et le surveille (rien n'est posé)"
             >
               Appliquer
             </button>
@@ -1605,21 +1602,10 @@ CODA</textarea
           </section>
 
           <section>
-            <h2>Où dessiner</h2>
-            <div class="seg">
-              <button
-                id="tDirect"
-                class="on"
-                title="Chaque pixel est envoyé tout de suite sur le site"
-              >
-                Direct sur le site
-              </button>
-              <button
-                id="tLayer"
-                title="Dessiner dans le calque sélectionné (rien n'est envoyé tant qu'il n'est pas actif)"
-              >
-                Dans le calque
-              </button>
+            <h2>Dessin</h2>
+            <div class="hint">
+              On dessine toujours dans le calque sélectionné : rien n'est envoyé
+              à Codawar, tu poses toi-même sur le site.
             </div>
             <div class="row">
               <label
@@ -1627,7 +1613,7 @@ CODA</textarea
               >
             </div>
             <div class="hint">
-              T bascule. Clic droit ou molette-glisser : déplacer la vue.
+              Clic droit ou molette-glisser : déplacer la vue.
               Molette : zoom. Ctrl+Z : annuler (calque).
             </div>
           </section>
@@ -1644,10 +1630,39 @@ CODA</textarea
             </h2>
             <div id="layers"></div>
             <div class="hint">
-              « Actif » = posé puis protégé en continu par le serveur, même
-              navigateur fermé.
+              « Surveillé » = le serveur compte les pixels manquants et signale le
+              vandalisme, même navigateur fermé. Rien n'est posé : tu poses sur le site.
             </div>
             <input type="file" id="jsonFile" accept=".json" hidden />
+          </section>
+
+          <section id="todoSec">
+            <h2>
+              À poser <span class="grow"></span
+              ><select id="todoScope" style="width: auto">
+                <option value="sel">calque sélectionné</option>
+                <option value="active">calques surveillés</option>
+              </select>
+            </h2>
+            <div id="todoSum" class="hint"></div>
+            <div class="row">
+              <label><input type="checkbox" id="todoGroup" /> grouper par couleur</label>
+              <label><input type="checkbox" id="todoShow" checked /> repérer sur la grille</label>
+              <label title="Calques de projet : la zone est découpée en bandes de lignes, une par membre"><input type="checkbox" id="todoMine" /> seulement ma part (projet)</label>
+            </div>
+            <div id="todoShare" class="hint"></div>
+            <div id="todoRuns" class="todo-runs"></div>
+            <div id="todoList" class="todo-list"></div>
+            <div class="hint">
+              Clique une case pour la centrer, puis pose-la sur le site. La liste se
+              met à jour à la relecture du canvas (1 fois par minute au plus).
+            </div>
+            <h2 style="margin-top: 12px">Masque Codawar</h2>
+            <div class="row">
+              <button id="todoMask" title="Image 1 pixel = 1 case, fond transparent, à importer dans Options → Masque… sur le site">PNG pour le Masque</button>
+              <label><input type="checkbox" id="todoMaskMissing" /> seulement ce qui manque</label>
+            </div>
+            <div id="todoMaskInfo" class="hint"></div>
           </section>
 
           <section>
@@ -1782,11 +1797,8 @@ CODA</textarea
                 Ouvrir dans l'éditeur
               </button>
               <button id="tlSelAll" title="Oublier la zone : tout le canvas">Tout</button>
-              <button id="tlToLayer" title="Crée un calque avec cette image : active-le pour que la garde le maintienne">
+              <button id="tlToLayer" title="Crée un calque avec cette image : surveille-le pour voir ce qui manque">
                 Calque depuis l'instantané
-              </button>
-              <button id="tlPose" title="Pose tout de suite les pixels qui diffèrent du canvas actuel">
-                Poser maintenant
               </button>
             </div>
             <div id="tlSelInfo" class="hint"></div>
@@ -1809,23 +1821,15 @@ CODA</textarea
             <h2>Réglages</h2>
             <div class="row">
               <label>Vérif. calques toutes les (s)</label
-              ><input type="number" id="sGuard" min="3" />
+              ><input type="number" id="sGuard" min="60" />
             </div>
             <div class="row">
-              <label>Ordre</label
+              <label>Ordre conseillé</label
               ><select id="sOrder">
                 <option value="rows">ligne par ligne</option>
                 <option value="random">aléatoire</option>
                 <option value="borders">bordures d'abord (contour)</option>
               </select>
-            </div>
-            <div class="row">
-              <label
-                ><input type="checkbox" id="sSchedOn" /> Minuteur : ne poser
-                qu'entre</label
-              >
-              <input type="time" id="sSchedFrom" style="width: auto" /> et
-              <input type="time" id="sSchedTo" style="width: auto" />
             </div>
             <div class="row">
               <label>Alerte vandalisme dès (pixels écrasés)</label
@@ -1848,6 +1852,43 @@ CODA</textarea
             </div>
             <div class="row">
               <span class="hint">Stockage : <b id="sBackend">…</b></span>
+            </div>
+          </section>
+          <section>
+            <h2>Alertes</h2>
+            <div class="hint">
+              Te préviennent quand un calque surveillé est vandalisé, quand ton
+              cookie Codawar expire ou quand Codawar demande une vérification.
+              Tu répares toi-même sur le site.
+            </div>
+            <div class="row" style="flex-wrap: nowrap">
+              <label>ntfy</label
+              ><input id="nNtfy" style="flex: 1; min-width: 0"
+                placeholder="mon-sujet ou https://ntfy.sh/mon-sujet" />
+            </div>
+            <div class="row" style="flex-wrap: nowrap">
+              <label>Discord</label
+              ><input id="nDiscord" type="password" style="flex: 1; min-width: 0"
+                placeholder="https://discord.com/api/webhooks/…" />
+            </div>
+            <div class="row" style="flex-direction: column; align-items: flex-start; gap: 4px">
+              <span class="hint">Rappels (envoyés aux cibles ci-dessus et notés dans le journal) :</span>
+              <label><input type="checkbox" id="rChests" /> coffre quotidien / de 2 h disponible</label>
+              <label><input type="checkbox" id="rCredits" /> crédits au plafond alors qu'il reste des pixels à poser</label>
+              <label><input type="checkbox" id="rTdCap" /> Tower Defense : plafond de rendement dans 30 min</label>
+            </div>
+            <div class="row">
+              <label><input type="checkbox" id="nBrowser" /> Notifications du
+                navigateur (quand l'onglet est ouvert)</label>
+            </div>
+            <div class="row">
+              <button id="nSave">Enregistrer</button>
+              <button id="nTest">Tester</button>
+              <span class="hint" id="nMsg"></span>
+            </div>
+            <div class="hint">
+              Un sujet ntfy public est lisible par quiconque connaît son nom :
+              choisis un nom long et difficile à deviner.
             </div>
           </section>
         </div>
@@ -1888,39 +1929,24 @@ CODA</textarea
               <div class="loot-card">
                 <b>Coffre quotidien</b>
                 <span id="lootDaily" class="hint"></span>
-                <button data-claim="daily">Ouvrir</button>
               </div>
               <div class="loot-card">
                 <b>Coffre toutes les 2 h</b>
                 <span id="lootHourly" class="hint"></span>
-                <button data-claim="hourly">Ouvrir</button>
               </div>
               <div class="loot-card">
                 <b>Lootbox</b>
                 <span id="lootPrice" class="hint"></span>
-                <div class="row" style="gap: 6px">
-                  <button id="lootOpen1">Ouvrir 1</button>
-                  <button id="lootOpenMany" title="Mode « Multi ouvertures » requis">Ouvrir plusieurs</button>
-                </div>
               </div>
             </div>
-            <label class="row" style="margin-top: 10px; gap: 8px">
-              <input type="checkbox" id="lootAuto" /> Ouvrir automatiquement les
-              coffres de <b>ce compte</b> dès qu'ils sont disponibles (vérifié
-              chaque minute)
-            </label>
+            <div class="hint" style="margin-top: 10px">
+              Les coffres et les lootboxes s'ouvrent sur le site : aucun programme
+              ne doit le faire à ta place (règle Codawar).
+            </div>
           </section>
           <section>
             <h2>Inventaire</h2>
             <div id="lootInv" class="loot-inv"></div>
-            <div class="hint">
-              Les outils de destruction s'utilisent sur la carte : barre d'outils →
-              <b>Casser</b>. Ils ne touchent jamais les pixels de tes alliés.
-            </div>
-          </section>
-          <section>
-            <h2>Derniers gains</h2>
-            <div id="lootLast" class="hint">—</div>
           </section>
           <section id="tdSec">
             <h2>
@@ -1941,8 +1967,7 @@ CODA</textarea
               <div class="td-bar-row">
                 <div class="td-bar-label"><span>En attente</span><b id="tdPending">—</b></div>
                 <div class="td-bar"><div id="tdPendBar"></div></div>
-                <div class="td-bar-foot"><span id="tdCap" class="hint"></span
-                  ><button id="tdCollect" class="td-small">Collecter</button></div>
+                <div class="td-bar-foot"><span id="tdCap" class="hint"></span></div>
               </div>
               <div class="td-bar-row">
                 <div class="td-bar-label"><span>Kills aujourd'hui</span><b id="tdKills">—</b></div>
@@ -1956,36 +1981,29 @@ CODA</textarea
 
             <div class="td-pilot">
               <div class="td-pilot-head">
-                <b>Pilote automatique</b>
-                <span id="tdActivity" class="td-activity"></span>
+                <b>Conseiller</b>
+                <span class="hint">tu joues sur le site ; les vagues enchaînées du jeu sont permises</span>
               </div>
-              <label class="td-switch"><input type="checkbox" id="tdAuto" /><i></i>
-                <span><b>Collecte</b> — récupère les bits avant le plafond de 12 h</span></label>
-              <label class="td-switch"><input type="checkbox" id="tdWaves" /><i></i>
-                <span><b>Vagues</b> — tente le jalon suivant, puis farme la plus haute vague gagnable
-                  jusqu'au plafond de kills ; replace les tourelles là où elles couvrent le plus de chemin</span></label>
-              <label class="td-switch"><input type="checkbox" id="tdUpgrade" /><i></i>
-                <span><b>Investir</b> — achète l'amélioration ou le slot le plus rentable, seulement
-                  s'il se rembourse dans l'horizon</span></label>
-              <label class="td-switch"><input type="checkbox" id="tdPush" /><i></i>
-                <span><b>Pousser</b> — avec Investir, dépense aussi au-delà de la réserve sur la
-                  meilleure option même non rentable, pour monter de jalon</span></label>
               <div class="td-params">
                 <label>Horizon <input type="number" id="tdHorizon" min="1" max="365" /> j</label>
                 <label>Garder <input type="number" id="tdKeep" min="0" step="10" /> bits</label>
               </div>
               <div class="td-brain">
                 <div class="td-brain-stats" id="tdBrain"></div>
-                <div class="td-sub">Achats classés par rentabilité</div>
+                <div class="td-sub">Achats classés par rentabilité (amélioration, slot, fusion)</div>
                 <div id="tdPlan" class="td-plan"></div>
-                <div class="td-sub">Dernières vagues</div>
+                <div class="td-sub">Placement des tourelles</div>
+                <div id="tdLayout" class="td-plan"></div>
+                <div class="td-sub">Réserve à vendre</div>
+                <div id="tdSell" class="td-plan"></div>
+                <div class="td-sub">Records observés</div>
                 <div id="tdHist" class="td-hist"></div>
               </div>
             </div>
             <div class="hint" style="margin-top: 8px">
-              L'issue des vagues est calculée par le serveur : le studio joue comme le
-              navigateur. Le pilote apprend sur tes victoires et défaites quelle force bat
-              quelle vague, et en déduit ce que vaut chaque achat (1 jalon = +6 bits/jour).
+              Le conseiller lit ton Tower Defense sans jamais jouer : tu appliques ses
+              conseils sur le site. Il apprend de tes records quelle force bat quelle
+              vague, et en déduit ce que vaut chaque achat (1 jalon = +6 bits/jour).
             </div>
           </section>
         </div>
@@ -2002,9 +2020,6 @@ CODA</textarea
         <span id="fPos">–</span>
         <span id="fInfo"></span>
         <span style="flex: 1"></span>
-        <span>posés <b id="fPlaced">0</b></span>
-        <span>inchangés <b id="fSkipped">0</b></span>
-        <span>refusés <b id="fErr">0</b></span>
         <span id="fGuard"></span>
       </footer>
     </div>
@@ -2090,12 +2105,11 @@ CODA</textarea
         boardImg: document.createElement("canvas"),
         tool: "paint",
         color: "#000000",
-        target: "direct",
+        target: "layer",
         grid: true,
         layers: [],
         sel: null, // calque sélectionné (id)
         view: { z: 6, x: 20, y: 20 },
-        pending: [], // pixels en file pour ce canvas
         draft: null, // aperçu outil en cours [[c,r,hex|null]]
         hover: null,
         undo: [],
@@ -2327,26 +2341,16 @@ CODA</textarea
         }
         return { todo, out };
       }
-      // Durée estimée pour poser `rem` pixels avec le compte courant : même règle que
-      // le serveur (crédits disponibles d'abord, puis 1 crédit / 5 min).
-      function etaForPixels(rem) {
+      // Attente avant d'avoir `need` crédits (la pose elle-même se fait à la main sur le site).
+      function etaForPixels(need) {
         const s = S.status || {};
-        if (!rem) return 0;
-        const speed = Math.max(s.rate || 0, 2); // pixels/s tant qu'il reste des crédits
-        if (s.unlimited) return rem / speed;
-        if (s.credits == null) return null;
-        const credits = Math.max(0, s.credits);
-        if (rem <= credits) return rem / speed;
-        const first = s.nextCredit != null ? s.nextCredit : REFILL_SEC;
-        return credits / speed + first + (rem - credits - 1) * REFILL_SEC;
+        return creditWait(need, s.credits, s.nextCredit, !!s.unlimited, REFILL_SEC);
       }
-      // Texte commun : « 412 à poser · ~34 h » (+ pixels hors canvas s'il y en a)
+      // Texte commun : « 412 à poser · crédits dans ~34 h » (+ pixels hors canvas s'il y en a)
       function costText(todo, out) {
         const e = etaForPixels(todo);
-        return (
-          (todo ? `${todo} à poser` + (e != null ? ` · ~${fmtDur(e)}` : " · ~?") : "rien à poser") +
-          (out ? ` · ${out} hors canvas` : "")
-        );
+        const wait = e == null ? " · ~?" : e > 0 ? ` · crédits dans ~${fmtDur(e)}` : " · crédits suffisants";
+        return (todo ? `${todo} à poser` + wait : "rien à poser") + (out ? ` · ${out} hors canvas` : "");
       }
       function layerStats(l) {
         let total = 0,
@@ -2521,7 +2525,7 @@ CODA</textarea
         const list = S.layers.filter((l) => l.canvas === S.canvas);
         $("tabLayersN").textContent = list.length || "";
         const missing = (S.status && S.status.layerMissing) || {};
-        const blocked = S.status && S.status.blocked;
+        const blocked = S.status && S.status.halted;
         $("layers").innerHTML = list.length
           ? list
               .slice()
@@ -2534,10 +2538,10 @@ CODA</textarea
                 if (l.active)
                   badge =
                     done && !rem
-                      ? '<span class="badge done">à jour · protégé</span>'
+                      ? '<span class="badge done">à jour</span>'
                       : blocked
-                        ? `<span class="badge warn">bloqué</span>`
-                        : `<span class="badge live">pose en cours</span>`;
+                        ? `<span class="badge warn">lectures arrêtées</span>`
+                        : `<span class="badge live">à compléter</span>`;
                 // état détaillé pour un calque actif : reste à poser + temps estimé
                 let state = "";
                 if (l.active) {
@@ -2562,12 +2566,9 @@ CODA</textarea
       </div>
       <div class="meta">${st.ok}/${st.total} corrects · pos. ${l.x}, ${l.y}${state}${prjTag(l)}</div>
       <div class="acts">
-        <button data-a="active" class="${l.active ? "on" : ""}" title="Poser puis protéger en continu">${l.active ? "Actif" : "Activer"}</button>
+        <button data-a="active" class="${l.active ? "on" : ""}" title="Surveiller : pixels manquants et vandalisme (rien n'est posé)">${l.active ? "Surveillé" : "Surveiller"}</button>
         <button data-a="vis">${l.visible ? "Masquer" : "Afficher"}</button>
         <button data-a="goto" title="Centrer la vue sur le calque">Voir</button>
-        ${layerMenu(l, "pose", "Poser ▾", `
-          <button data-a="once" title="Envoyer une seule fois les pixels faux, sans protection">Poser une fois</button>
-          ${l.before && l.before.length ? '<button data-a="unpose" class="danger" title="Remettre le canvas comme avant la pose de ce calque">Retirer du canvas</button>' : ""}`)}
         ${layerMenu(l, "xform", "Transformer ▾", `
           <button data-a="rotate">Pivoter 90°</button>
           <button data-a="fliph">Miroir ↔</button>
@@ -2581,6 +2582,7 @@ CODA</textarea
           <button data-a="dup">Dupliquer</button>
           <button data-a="sprite" title="Enregistrer dans la bibliothèque">Enregistrer en sprite</button>
           <button data-a="export">Exporter</button>
+          <button data-a="mask" title="PNG à importer dans Options → Masque… sur le site">PNG pour le Masque</button>
           <hr />
           <button data-a="del" class="danger">Supprimer…</button>`, true)}
         ${
@@ -2593,6 +2595,7 @@ CODA</textarea
               })
               .join("")
           : '<div class="hint">Aucun calque sur ce canvas.</div>';
+        renderTodo();
       }
       // repère d'un calque partagé : nom du projet et nombre de membres qui le défendent
       function prjTag(l) {
@@ -2659,25 +2662,16 @@ CODA</textarea
           if (l.active) {
             l.active = false;
             saveLayer(l, true);
-            toast(
-              `« ${l.name} » désactivé (reste sur le canvas, plus protégé)`,
-            );
+            toast(`« ${l.name} » n'est plus surveillé`);
           } else {
-            poseLayer(l, true);
-            toast(
-              `« ${l.name} » actif : pose + protection — Ctrl+Z pour annuler`,
-            );
+            poseLayer(l);
+            toast(`« ${l.name} » surveillé — pose les pixels toi-même sur le site`);
           }
         }
         if (a === "vis") {
           l.visible = !l.visible;
           saveLayer(l);
         }
-        if (a === "once") {
-          poseLayer(l, false);
-          toast(`« ${l.name} » envoyé une fois — Ctrl+Z pour annuler`);
-        }
-        if (a === "unpose") unpose(l);
         if (a === "up" || a === "down") {
           const i = S.layers.indexOf(l),
             j = a === "up" ? i + 1 : i - 1;
@@ -2731,6 +2725,10 @@ CODA</textarea
           saveSprite(l);
           return;
         }
+        if (a === "mask") {
+          exportMask(l, false);
+          return;
+        }
         if (a === "export") {
           const { _map, _img, ...clean } = l;
           const a2 = document.createElement("a");
@@ -2762,11 +2760,9 @@ CODA</textarea
             if (S.imgLayer === l.id) finishImage(true);
             post("/api/layers/delete", { id: l.id }).then(() =>
               toast(
-                `« ${l.name} » supprimé${l.active ? " (plus protégé)" : ""}`,
+                `« ${l.name} » supprimé${l.active ? " (plus surveillé)" : ""}`,
               ),
             );
-            // retire tout de suite ses pixels de la file d'attente affichée
-            S.pending = [];
           }
         }
         renderLayersList();
@@ -2855,7 +2851,7 @@ CODA</textarea
         );
         setTool("move");
         setTarget("layer");
-        toast("Sprite posé en calque — déplace-le, puis « Activer »");
+        toast("Sprite posé en calque — déplace-le, puis « Surveiller »");
       });
 
       // --- Export PNG du canvas visible ---
@@ -2992,12 +2988,6 @@ CODA</textarea
           sctx.drawImage(im.cv, l.x + im.x0, l.y + im.y0);
           sctx.globalAlpha = 1;
         }
-        // pixels en file d'attente : petit point
-        sctx.fillStyle = "#ff00ff";
-        for (const [c, r, h] of S.pending) {
-          sctx.fillStyle = h;
-          sctx.fillRect(c + 0.3, r + 0.3, 0.4, 0.4);
-        }
         // brouillon de l'outil en cours
         if (S.draft)
           for (const [c, r, h] of S.draft) {
@@ -3065,20 +3055,19 @@ CODA</textarea
             sctx.setLineDash([]);
           }
         }
-        // aperçu de la zone d'un outil de destruction
-        if (S.hover && S.tool === "destroy" && S.destroyTool) {
-          const armed = S.destroyArm && Date.now() - S.destroyArm.t < 5000;
-          sctx.fillStyle = armed ? "rgba(255,40,40,0.55)" : "rgba(255,60,60,0.3)";
-          for (const [c, r] of destroyCells(S.destroyTool, ...S.hover))
-            sctx.fillRect(x + c * z, y + r * z, z, z);
-          if ((S.loot?.tools || {})[S.destroyTool] == null) {
-            sctx.strokeStyle = "rgba(255,60,60,0.8)";
-            sctx.setLineDash([4, 4]);
-            sctx.beginPath();
-            sctx.arc(x + (S.hover[0] + 0.5) * z, y + (S.hover[1] + 0.5) * z, 5 * z, 0, 2 * Math.PI);
-            sctx.stroke();
-            sctx.setLineDash([]);
-          }
+        // prochaines cases à poser (section « À poser »)
+        if (S.todoMarks && S.todoMarks.length) {
+          sctx.lineWidth = Math.max(1, z / 10);
+          S.todoMarks.forEach(([c, r], i) => {
+            sctx.strokeStyle = i === 0 ? "#00ffff" : "rgba(0,255,255,0.55)";
+            sctx.strokeRect(x + c * z + 0.5, y + r * z + 0.5, z - 1, z - 1);
+          });
+        }
+        if (S.todoFocus) {
+          const [c, r] = S.todoFocus;
+          sctx.strokeStyle = "#ffff00";
+          sctx.lineWidth = Math.max(2, z / 5);
+          sctx.strokeRect(x + c * z - 2, y + r * z - 2, z + 4, z + 4);
         }
         // case survolée
         if (S.hover) {
@@ -3184,32 +3173,7 @@ CODA</textarea
       function commit(cells, color) {
         cells = cells.filter(([c, r]) => inBoard(c, r));
         if (!cells.length) return;
-        if (S.target === "direct") {
-          const h = color || "#ffffff";
-          // gomme (color null) : repeint en blanc les cases peintes, laisse les cases vides tranquilles
-          const px = cells
-            .filter(([c, r]) => {
-              const b = boardColor(c, r);
-              return b !== h && (color || b);
-            })
-            .map(([c, r]) => [c, r, h]);
-          if (!px.length) return;
-          // annulation : un trait entier (tant que la souris est enfoncée) = une seule étape
-          let u = drag && drag.undo;
-          if (!u) {
-            u = { type: "direct", canvas: S.canvas, old: new Map() };
-            pushUndo(u);
-            if (drag) drag.undo = u;
-          }
-          for (const [c, r] of px) {
-            const k = key(c, r);
-            if (!u.old.has(k)) u.old.set(k, boardColor(c, r));
-          }
-          px.forEach(([c, r]) => setBoardPixel(c, r, h));
-          S.pending.push(...px);
-          post("/api/place", { canvas: S.canvas, pixels: px, front: true });
-          draw();
-        } else {
+        {
           const l = selLayer();
           if (!l || l.canvas !== S.canvas) {
             toast("Sélectionne ou crée un calque (+ vide)");
@@ -3249,50 +3213,16 @@ CODA</textarea
           layerFromMap(l);
           layerChanged(l);
           toast("Modification du calque annulée");
-        } else if (u.type === "direct") {
-          if (u.canvas !== S.canvas) {
-            S.undo.push(u);
-            updateUndoBtn();
-            return toast(
-              `Ce dessin est sur « ${u.canvas} » : change de canvas pour l'annuler`,
-            );
-          }
-          // une case vide ne peut pas être « dé-peinte » : on ne remet que les vraies couleurs
-          const px = [...u.old]
-            .filter(([, h]) => h)
-            .map(([k, h]) => {
-              const [c, r] = k.split(",").map(Number);
-              return [c, r, h];
-            });
-          px.forEach(([c, r, h]) => setBoardPixel(c, r, h));
-          post("/api/place", { canvas: S.canvas, pixels: px, front: true });
-          toast(`Dessin annulé : ${px.length} pixel(s) remis comme avant`);
-          draw();
         } else if (u.type === "pose") {
           const l = S.layers.find((x) => x.id === u.id);
-          if (!l)
-            return toast("Calque supprimé : impossible d'annuler sa pose");
-          unpose(l);
+          if (!l) return toast("Calque supprimé : rien à annuler");
+          l.active = false;
+          saveLayer(l, true);
+          renderLayersList();
+          toast(`« ${l.name} » n'est plus surveillé`);
         }
       }
 
-      // --- pose d'un calque : on mémorise les couleurs d'avant pour pouvoir le retirer du canvas
-      function snapshotBefore(l) {
-        const before = new Map(
-          (l.before || []).map(([c, r, h]) => [key(c, r), h]),
-        );
-        for (const k of layerMap(l).keys()) {
-          const [dx, dy] = k.split(",").map(Number),
-            c = l.x + dx,
-            r = l.y + dy;
-          if (inBoard(c, r) && !before.has(key(c, r)))
-            before.set(key(c, r), boardColor(c, r));
-        }
-        l.before = [...before].map(([k, h]) => {
-          const [c, r] = k.split(",").map(Number);
-          return [c, r, h];
-        });
-      }
       function borderDepths(coords) {
         // Distance de chaque pixel au contour extérieur du dessin (0 = bordure)
         const shape = new Set(coords.map(([c, r]) => `${c},${r}`));
@@ -3327,58 +3257,11 @@ CODA</textarea
         }
         return depth;
       }
-      function poseLayer(l, protect) {
-        // protect = Activer (pose + protection), sinon pose 1 fois
-        snapshotBefore(l);
-        if (protect) {
-          l.active = true;
-          saveLayer(l, true);
-        } else {
-          const px = [],
-            all = [];
-          for (const [k, h] of layerMap(l)) {
-            const [dx, dy] = k.split(",").map(Number),
-              c = l.x + dx,
-              r = l.y + dy;
-            if (inBoard(c, r)) {
-              all.push([c, r]);
-              if (boardColor(c, r) !== h) px.push([c, r, h]);
-            }
-          }
-          if (S.statusOrder === "random") px.sort(() => Math.random() - 0.5);
-          else if (S.statusOrder === "borders" && px.length) {
-            const depths = borderDepths(all);
-            px.sort(
-              (a, b) =>
-                (depths.get(`${a[0]},${a[1]}`) ?? 0) -
-                  (depths.get(`${b[0]},${b[1]}`) ?? 0) ||
-                a[1] - b[1] ||
-                a[0] - b[0],
-            );
-          } else px.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-          post("/api/place", { canvas: l.canvas, pixels: px, front: false });
-          saveLayer(l, true);
-        }
-        pushUndo({ type: "pose", id: l.id });
-      }
-      function unpose(l) {
-        // retire le calque du canvas : remet les couleurs d'avant
-        if (!l.before || !l.before.length)
-          return toast("Rien à retirer : pas de sauvegarde d'avant la pose");
-        l.active = false;
-        const px = l.before.filter(
-          ([c, r, h]) => h && (l.canvas !== S.canvas || boardColor(c, r) !== h),
-        ); // case vide avant : rien à remettre
-        post("/api/place", { canvas: l.canvas, pixels: px, front: true });
-        if (l.canvas === S.canvas)
-          px.forEach(([c, r, h]) => setBoardPixel(c, r, h));
-        l.before = null;
+      function poseLayer(l) {
+        // v2 : « Activer » = surveiller le calque (pixels manquants, vandalisme). Rien n'est posé.
+        l.active = true;
         saveLayer(l, true);
-        renderLayersList();
-        draw();
-        toast(
-          `« ${l.name} » retiré du canvas : ${px.length} pixel(s) remis comme avant`,
-        );
+        pushUndo({ type: "pose", id: l.id });
       }
 
       // ------------------------------------------------------------------ Souris
@@ -3403,10 +3286,6 @@ CODA</textarea
           return;
         }
         const tool = e.altKey ? "pick" : S.tool;
-        if (tool === "destroy") {
-          useDestroy(cell);
-          return;
-        }
         if (tool === "pick") {
           const l = selLayer();
           let h = null;
@@ -3517,12 +3396,12 @@ CODA</textarea
         if (snap) {
           exitSnap(); // retour au canvas actuel : on voit le calque par-dessus
           setTool("select");
-          toast("Partie restaurée en calque : « Activer » pour la reposer et la protéger");
+          toast("Partie restaurée en calque : « Surveiller » pour suivre ce qu'il reste à reposer");
           return;
         }
         setTool("move");
         toast(
-          `Zone copiée (${cells.length} px) : déplace-la, ou « Activer » pour la protéger telle quelle`,
+          `Zone copiée (${cells.length} px) : déplace-la, ou « Surveiller » pour la garder à l'œil`,
         );
       }
       // outil Couper : zone du calque sélectionné -> nouveau calque (copier-coller), la zone est retirée de l'original
@@ -3567,7 +3446,6 @@ CODA</textarea
         if (d.mode === "paint" || d.mode === "erase") {
           const seg = lineCells(d.last, cell);
           d.last = cell;
-          if (S.target === "direct") commit(seg, col); // instantané
           for (const [c, r] of seg) d.cells.set(key(c, r), [c, r, col]);
           S.draft = S.target === "layer" ? [...d.cells.values()] : null;
         } else if (d.mode === "line")
@@ -3647,18 +3525,11 @@ CODA</textarea
             btn = g.querySelector(".tg-btn");
           btn.classList.toggle("on", !!cur);
           if (cur && g.dataset.group === "draw") btn.innerHTML = cur.innerHTML;
-          if (g.dataset.group === "destroy")
-            btn.innerHTML = cur
-              ? `${itemName(S.destroyTool)}<small>casser</small>`
-              : "Casser<small>coffres</small>";
         });
         scr.style.cursor = t === "move" ? "move" : "crosshair";
       }
       function setTarget(t) {
-        S.target = t;
-        savePref("target", t);
-        $("tDirect").classList.toggle("on", t === "direct");
-        $("tLayer").classList.toggle("on", t === "layer");
+        S.target = "layer"; // v2 : plus de dessin direct sur le site
       }
       function closeToolMenus(except) {
         document
@@ -3674,9 +3545,7 @@ CODA</textarea
           return;
         }
         const b = e.target.closest("[data-tool]");
-        if (b && b.dataset.dt) S.destroyTool = b.dataset.dt;
         if (b) setTool(b.dataset.tool);
-        if (b && b.dataset.dt) renderDestroyMenu();
         if (e.target.closest(".tg-menu")) closeToolMenus(); // choix fait : on referme
       });
       // clic ailleurs ou Échap : ferme les menus (outils et calques)
@@ -3695,8 +3564,6 @@ CODA</textarea
           renderLayersList();
         }
       });
-      $("tDirect").onclick = () => setTarget("direct");
-      $("tLayer").onclick = () => setTarget("layer");
       $("btnFit").onclick = fit;
       $("btnGrid").onclick = () => {
         S.grid = !S.grid;
@@ -3736,8 +3603,6 @@ CODA</textarea
         } else if (map[k]) setTool(map[k]);
         else if (k === "0") fit();
         else if (k === "h") $("btnGrid").click();
-        else if (k === "t")
-          setTarget(S.target === "direct" ? "layer" : "direct");
         else if (k === "escape") {
           if (S.placing || S.imgLayer) finishImage(false);
           drag = null;
@@ -3794,7 +3659,7 @@ CODA</textarea
           mode === "text"
             ? "Écris, puis clique sur le canvas pour poser le texte"
             : "Clique sur le canvas pour poser l'image";
-        $("ibApply").disabled = $("ibOnce").disabled = true;
+        $("ibApply").disabled = true;
         $("imgbar").hidden = false;
         if (!S.hover) S.hover = viewCenter();
         draw();
@@ -4061,7 +3926,7 @@ CODA</textarea
         setTool("move");
         $("ibTitle").textContent =
           "Glisse pour ajuster (ou flèches), règle, puis Appliquer";
-        $("ibApply").disabled = $("ibOnce").disabled = false;
+        $("ibApply").disabled = false;
         updateStampInfo();
       }
       // barre image/texte déplaçable : glisse son titre pour la sortir du passage
@@ -4102,18 +3967,8 @@ CODA</textarea
       $("ibApply").onclick = () => {
         const l = imgLayer();
         if (!l) return;
-        poseLayer(l, true);
-        toast(
-          `« ${l.name} » en cours de pose, puis protégé — Ctrl+Z pour annuler`,
-        );
-        finishImage(true);
-        setTool("paint");
-      };
-      $("ibOnce").onclick = () => {
-        const l = imgLayer();
-        if (!l) return;
-        poseLayer(l, false);
-        toast(`« ${l.name} » envoyé une fois — Ctrl+Z pour annuler`);
+        poseLayer(l);
+        toast(`« ${l.name} » surveillé — pose les pixels toi-même sur le site`);
         finishImage(true);
         setTool("paint");
       };
@@ -4525,6 +4380,7 @@ CODA</textarea
           const d = await fetch("/api/projects").then((r) => r.json());
           if (d.auth === false) return;
           S.projects = d.projects || [];
+          renderTodo(); // « ma part » dépend des membres des projets
           renderProjects();
           renderLayersList(); // le menu « Projet » de chaque calque en dépend
         } catch {
@@ -4757,7 +4613,6 @@ CODA</textarea
         $("tdYieldH").textContent = tdNum(d.yieldPerHour, 2);
         $("tdDay").textContent = tdNum(b.bitsPerDay);
         $("tdPending").textContent = tdNum(d.pending) + " bits";
-        $("tdCollect").disabled = !((d.pending ?? 0) > 0) || d.readOnly;
         // kills : plein tarif jusqu'à fullRate, puis quart de tarif jusqu'au max
         const kmax = d.killBitsMax || 0;
         $("tdKills").textContent = `${tdNum(d.killBits)} / ${tdNum(kmax)}`;
@@ -4810,6 +4665,7 @@ CODA</textarea
         h += `<text x="${m.w * T - 2}" y="${9.5 * T - 12}" font-size="9" fill="var(--mute)" text-anchor="end">sortie</text>`;
         svg.innerHTML = h;
       }
+      const TD_STARS = ["Code spaghetti", "Monolithe", "MVC", "En couches", "Hexagonale", "Clean Architecture"];
       function renderTdTowers(d) {
         const ts = [...d.towers].sort(
           (a, b) => (a.slot == null) - (b.slot == null) || (b.strength || b.dps) - (a.strength || a.dps),
@@ -4822,7 +4678,7 @@ CODA</textarea
             return `<div class="td-tower${t.slot == null ? " reserve" : ""}" title="${escHtml(t.effect || "")}">
               <canvas data-sprite></canvas>
               <div><div class="nm">${escHtml(t.name)}<span class="td-rar" style="color:${rc}">${escHtml(rn)}</span></div>
-                <div class="meta">${tdNum(t.dps)} DPS · portée ${t.range ?? "?"} · ${where} · ${up}</div></div>
+                <div class="meta">${tdNum(t.dps)} DPS · portée ${t.range == null ? "tout le trajet" : t.range} · ${where} · ${up}${t.stars ? " · note " + TD_STARS[t.stars] : ""}${t.permanent ? " · permanente" : ""}</div></div>
               <div class="lv"><b>niv. ${t.level}</b>${t.strength != null ? `<div class="meta">force ${tdNum(t.strength)}</div>` : ""}</div>
             </div>`;
           })
@@ -4842,22 +4698,16 @@ CODA</textarea
       }
       function renderTdPilot(d) {
         const b = d.brain || {};
-        const p = S.prefs || {};
-        const on = p.autoTowerDefenseWaves || p.autoTowerDefenseUpgrade;
-        const act = $("tdActivity");
-        act.textContent = on ? b.activity || "démarre…" : "en pause";
-        act.className = "td-activity" + (on && b.activityAge != null && b.activityAge < 700 ? " live" : "");
         if (document.activeElement !== $("tdHorizon")) $("tdHorizon").value = b.horizonDays ?? 45;
         if (document.activeElement !== $("tdKeep")) $("tdKeep").value = b.keepBits ?? 0;
         $("tdBrain").innerHTML = [
           `force <b>${tdNum(b.force)}</b>`,
           `difficulté <b>×${tdNum(b.growth, 3)}</b>/vague`,
           `jalon suivant <b>${b.frontierBlocked ? "bloqué, à renforcer" : "à tenter"}</b>`,
-          `<b>${tdNum(b.observations)}</b> vagues apprises`,
-          b.farm
-            ? `farm <b>vague ${b.farm.wave}</b> · ${tdNum(b.farm.bitsPerMin, 1)} bits/min · ${tdNum(b.farm.secs, 1)} s` +
-              ` <span title="vagues testées sur 1..${b.farm.top}">(${b.farm.tested} testées)</span>`
-            : `farm <b>en mesure…</b>`,
+          `<b>${tdNum(b.observations)}</b> observation(s)`,
+          b.farmWave
+            ? `<span title="Chaque Bug paie plus à vague haute : rejoue ton record avec les vagues enchaînées du jeu, jusqu'au plafond de kills">farm <b>vague ${b.farmWave}</b></span>`
+            : `farm <b>bats une première vague</b>`,
         ]
           .map((x) => `<span>${x}</span>`)
           .join("");
@@ -4876,14 +4726,33 @@ CODA</textarea
                       : p < 10
                         ? `${tdNum(p, 1)} j`
                         : `${tdNum(p)} j`;
-                return `<div class="td-opt" title="${pay} · +${tdNum(o.jalons, 2)} jalon">
-                  <span>${escHtml(o.label)}</span>
+                return `<div class="td-opt" title="${pay} · +${tdNum(o.jalons, 2)} jalon${o.detail ? " · " + escHtml(o.detail) : ""}">
+                  <span>${escHtml(o.label)}${o.detail ? `<small class="hint" style="display:block">${escHtml(o.detail)}</small>` : ""}</span>
                   <span class="cost">${tdNum(o.cost)} bits${o.affordable ? "" : " · épargne"}</span>
                   <span class="pay" title="temps avant rentabilité">⏱ ${payShort}</span>
                   <span class="roi ${good ? "good" : "bad"}">×${tdNum(o.roi, 2)}</span></div>`;
               })
               .join("")
           : `<div class="hint">Rien à acheter pour l'instant.</div>`;
+        const lay = b.layout;
+        $("tdLayout").innerHTML = lay
+          ? `<div class="td-opt"><span><b>Réorganiser</b>${lay.gainPercent != null ? ` : force +${tdNum(lay.gainPercent, 1)} %` : ""} · +${tdNum(lay.jalons, 2)} jalon (gratuit)</span></div>` +
+            lay.moves
+              .map(
+                (m) =>
+                  `<div class="td-opt"><span>Slot ${m.slot} ← ${escHtml(m.tower)} niv. ${m.level}</span><span class="cost">${m.from != null ? "depuis le slot " + m.from : "depuis la réserve"}</span></div>`,
+              )
+              .join("")
+          : `<div class="hint">Placement déjà optimal.</div>`;
+        const sell = b.sell || [];
+        $("tdSell").innerHTML = sell.length
+          ? sell
+              .map(
+                (o) =>
+                  `<div class="td-opt" title="${escHtml(o.note || "ni utile au placement, ni candidate à une fusion")}"><span>${escHtml(o.label)}${o.note ? `<small class="hint" style="display:block">${escHtml(o.note)}</small>` : ""}</span><span class="cost">+${tdNum(o.bits)} bits</span></div>`,
+              )
+              .join("")
+          : `<div class="hint">Rien d'inutile en réserve.</div>`;
         const hist = b.history || [];
         $("tdHist").innerHTML = hist.length
           ? hist
@@ -4894,26 +4763,13 @@ CODA</textarea
                   `<span class="${h.won ? "" : "lost"}${h.frontier ? " front" : ""}" title="${new Date(h.t * 1000).toLocaleTimeString("fr-FR")} · ${h.won ? "gagnée" : "perdue"}${h.frontier ? " (jalon)" : ""}${h.bits ? " · +" + h.bits + " bits" : ""}">${h.wave}</span>`,
               )
               .join("")
-          : `<div class="hint">Aucune vague jouée par le pilote.</div>`;
+          : `<div class="hint">Aucun nouveau record observé.</div>`;
       }
-      $("tdCollect").onclick = async () => {
-        const r = await post("/api/td/collect", {});
-        if (r.status === "success") {
-          const v = r.value || {};
-          const g = v.collectedBits ?? v.collected;
-          toast(`Collecté : ${g != null ? g + " bits" : "ok"}`);
-        } else toast(r.message || r.code || "collecte refusée");
-        loadTd(true);
-      };
       $("tdRefresh").onclick = () => loadTd(true);
       function tdPref(patch) {
         S.prefs = { ...(S.prefs || {}), ...patch };
         post("/api/account", { prefs: S.prefs }).then(() => loadTd(true));
       }
-      $("tdAuto").onchange = (e) => tdPref({ autoTowerDefense: e.target.checked });
-      $("tdWaves").onchange = (e) => tdPref({ autoTowerDefenseWaves: e.target.checked });
-      $("tdUpgrade").onchange = (e) => tdPref({ autoTowerDefenseUpgrade: e.target.checked });
-      $("tdPush").onchange = (e) => tdPref({ tdPush: e.target.checked });
       $("tdHorizon").onchange = (e) => tdPref({ tdHorizonDays: Math.max(1, +e.target.value || 45) });
       $("tdKeep").onchange = (e) => tdPref({ tdKeepBits: Math.max(0, +e.target.value || 0) });
       // compte à rebours chaque seconde, relecture toutes les 15 s quand l'onglet est visible
@@ -4931,7 +4787,6 @@ CODA</textarea
         "fast-opening": "Ouverture rapide", "multi-opening": "Multi ouvertures",
         pencil: "Crayon", brush: "Pinceau", line: "Trait", text: "Texte",
       };
-      const DESTROY_ORDER = ["pickaxe", "dynamite", "bomb", "napalm", "nuke"];
       const itemName = (id) => ITEM_NAMES[id] || id;
       S.loot = null;
       async function loadLoot(fresh) {
@@ -4949,10 +4804,6 @@ CODA</textarea
         } finally {
           busy("dotsLoot", false);
         }
-      }
-      function lootQty(id) {
-        const it = ((S.loot || {}).overview?.inventory || []).find((x) => x.itemId === id);
-        return it ? it.quantity : 0;
       }
       function chestText(c) {
         if (!c) return "–";
@@ -4973,88 +4824,15 @@ CODA</textarea
             : "";
         $("lootDaily").textContent = chestText(ov.dailyChest);
         $("lootHourly").textContent = chestText(ov.hourlyChest);
-        document.querySelector('[data-claim="daily"]').disabled = !ov.dailyChest?.isAvailable;
-        document.querySelector('[data-claim="hourly"]').disabled = !ov.hourlyChest?.isAvailable;
         $("lootPrice").textContent = `${ov.price ?? "?"} bits l'ouverture`;
-        $("lootOpen1").disabled = (ov.balance ?? 0) < (ov.price ?? Infinity);
-        $("lootOpenMany").disabled =
-          $("lootOpen1").disabled || !(ov.modes || []).includes("multi-opening");
         const inv = (ov.inventory || []).filter((x) => x.quantity > 0);
         const modes = ov.modes || [];
         $("lootInv").innerHTML =
           inv.map((x) => `<span class="item">${escHtml(itemName(x.itemId))} <b>×${x.quantity}</b></span>`).join("") +
           modes.map((m) => `<span class="item">${escHtml(itemName(m))} <b>mode</b></span>`).join("") ||
           '<span class="hint">Inventaire vide.</span>';
-        renderDestroyMenu();
-      }
-      function renderDestroyMenu() {
-        $("destroyMenu").innerHTML = DESTROY_ORDER.map((id) => {
-          const n = lootQty(id),
-            r = (S.loot?.tools || {})[id];
-          const zone = r == null ? "zone aléatoire" : `${2 * r * r + 2 * r + 1} case(s)`;
-          return `<button data-tool="destroy" data-dt="${id}" ${n ? "" : "disabled"}
-            class="${S.tool === "destroy" && S.destroyTool === id ? "on" : ""}"
-            title="${zone}">${itemName(id)}<small>×${n}</small></button>`;
-        }).join("");
-      }
-      // cases touchées (losange de rayon r autour de la case visée, comme le site)
-      function destroyCells(id, c, r) {
-        const rad = (S.loot?.tools || {})[id];
-        if (rad == null) return [[c, r]];
-        const out = [];
-        for (let dy = -rad; dy <= rad; dy++) {
-          const w = rad - Math.abs(dy);
-          for (let dx = -w; dx <= w; dx++) out.push([c + dx, r + dy]);
-        }
-        return out;
-      }
-      async function useDestroy(cell) {
-        const id = S.destroyTool;
-        if (!id || !lootQty(id)) return toast("Plus de " + itemName(id || "outil") + " dans l'inventaire");
-        const armed = S.destroyArm;
-        if (!armed || armed.id !== id || armed.c !== cell[0] || armed.r !== cell[1] || Date.now() - armed.t > 5000) {
-          S.destroyArm = { id, c: cell[0], r: cell[1], t: Date.now() };
-          return toast(`${itemName(id)} en (${cell[0]}, ${cell[1]}) : clique encore pour confirmer`);
-        }
-        S.destroyArm = null;
-        const res = await post("/api/tool/use", { tool: id, col: cell[0], row: cell[1], canvas: S.canvas });
-        if (res.status === "success") toast(`${itemName(id)} utilisée`);
-        else toast(`${itemName(id)} refusée : ${res.message || res.code || "erreur"}`);
-        loadLoot(true);
-        loadBoard(0);
-      }
-      document.querySelectorAll("[data-claim]").forEach((b) => {
-        b.onclick = async () => {
-          b.disabled = true;
-          const res = await post("/api/loot/claim", { kind: b.dataset.claim });
-          showLootResult(res);
-          loadLoot(true);
-        };
-      });
-      $("lootOpen1").onclick = async () => showLootResult(await post("/api/loot/open", {}), true);
-      $("lootOpenMany").onclick = async () => showLootResult(await post("/api/loot/open", { many: true }), true);
-      function showLootResult(res, reload) {
-        if (res.status !== "success") {
-          toast(res.message || res.code || "refusé");
-        } else {
-          const v = res.value || {},
-            rw = v.rewards || (v.reward ? [v.reward] : []);
-          const txt = rw.map((x) => {
-            const id = x.itemId || x.toolId || x.towerTypeId || x.kind,
-              q = x.quantity || x.bits || x.amount;
-            return itemName(id) + (q && q !== 1 ? " ×" + q : "");
-          });
-          if (v.bitsGained) txt.push(v.bitsGained + " bits");
-          $("lootLast").textContent = `${new Date().toLocaleTimeString("fr")} : ${txt.join(", ") || "rien"}`;
-          toast("Gagné : " + (txt.join(", ") || "rien"));
-        }
-        if (reload) loadLoot(true);
       }
       $("lootRefresh").onclick = () => loadLoot(true);
-      $("lootAuto").onchange = (e) => {
-        S.prefs = { ...(S.prefs || {}), autoChests: e.target.checked };
-        post("/api/account", { prefs: S.prefs });
-      };
       setInterval(() => {
         if (document.querySelector('.tab[data-tab="loot"]').classList.contains("sel")) renderLoot();
       }, 1000); // comptes à rebours des coffres
@@ -5112,18 +4890,12 @@ CODA</textarea
           ? `cookie en place (…${r.cookieHint}) — laisser vide pour le garder`
           : "colle ici ton cookie codawar_session";
         S.statusOrder = s.order;
-        $("sSchedOn").checked = !!s.scheduleOn;
-        $("sSchedFrom").value = s.scheduleFrom || "00:00";
-        $("sSchedTo").value = s.scheduleTo || "23:59";
         $("sVandal").value = s.vandalThreshold ?? 12;
-        $("lootAuto").checked = !!(S.prefs || {}).autoChests;
-        $("tdAuto").checked = !!(S.prefs || {}).autoTowerDefense;
-        $("tdWaves").checked = !!(S.prefs || {}).autoTowerDefenseWaves;
-        $("tdUpgrade").checked = !!(S.prefs || {}).autoTowerDefenseUpgrade;
-        $("tdPush").checked = !!(S.prefs || {}).tdPush;
         loadLoot(false);
         loadTd(false);
         loadProjects();
+        loadNotify();
+        loadReminders();
         $("sBackend").textContent =
           r.backend === "postgres"
             ? "PostgreSQL"
@@ -5141,9 +4913,6 @@ CODA</textarea
         await post("/api/settings", {
           guardInterval: +$("sGuard").value,
           order: $("sOrder").value,
-          scheduleOn: $("sSchedOn").checked,
-          scheduleFrom: $("sSchedFrom").value || "00:00",
-          scheduleTo: $("sSchedTo").value || "23:59",
           vandalThreshold: +$("sVandal").value || 12,
         });
         // le cookie Codawar et le canvas par défaut sont attachés au compte (le serveur nettoie le cookie collé)
@@ -5165,6 +4934,439 @@ CODA</textarea
         $("sSaved").textContent = "enregistré";
         setTimeout(() => ($("sSaved").textContent = ""), 1500);
       };
+      // ------------------------------------------------------------------ À poser (plan de pose guidé)
+      // <plan> fonctions pures, testées par tests/plan_test.mjs
+      // Règle Codawar : poser coûte 1 crédit + 1 par niveau de protection du pixel remplacé.
+      function poseCost(cur) {
+        return 1 + Math.max(0, (cur && cur[2]) || 0);
+      }
+      // Cases voulues par les calques (le dernier est au-dessus) et pas encore bonnes.
+      // layers : [{x, y, pixels: [[dx, dy, hex]]}] ; board : Map("c,r" -> [hex, pseudo, protection])
+      function planTodo(layers, board, inside) {
+        const want = new Map();
+        for (const l of layers)
+          for (const [dx, dy, h] of l.pixels) {
+            const c = l.x + dx,
+              r = l.y + dy;
+            if (inside(c, r)) want.set(c + "," + r, [c, r, h.toLowerCase(), l.project || null]);
+          }
+        const todo = [];
+        for (const [k, [c, r, h]] of want) {
+          const cur = board.get(k);
+          if (cur && (cur[0] || "").toLowerCase() === h) continue;
+          todo.push({ c, r, h, cost: poseCost(cur), owner: cur ? cur[1] : "", prot: cur ? cur[2] || 0 : 0 });
+        }
+        return { todo, want };
+      }
+      // Distance au contour du dessin (0 = bordure), sur l'ensemble des cases voulues.
+      function depthMap(cells) {
+        const shape = new Set(cells),
+          depth = new Map(),
+          q = [];
+        for (const k of shape) {
+          const [c, r] = k.split(",").map(Number);
+          if (![[c - 1, r], [c + 1, r], [c, r - 1], [c, r + 1]].every(([a, b]) => shape.has(a + "," + b))) {
+            depth.set(k, 0);
+            q.push([c, r]);
+          }
+        }
+        for (let i = 0; i < q.length; i++) {
+          const [c, r] = q[i],
+            d = depth.get(c + "," + r) + 1;
+          for (const [a, b] of [[c - 1, r], [c + 1, r], [c, r - 1], [c, r + 1]]) {
+            const k = a + "," + b;
+            if (shape.has(k) && !depth.has(k)) {
+              depth.set(k, d);
+              q.push([a, b]);
+            }
+          }
+        }
+        return depth;
+      }
+      // Hachage stable : un ordre « aléatoire » qui ne bouge pas à chaque relecture.
+      function cellHash(c, r) {
+        let h = (Math.imul(c, 73856093) ^ Math.imul(r, 19349663)) >>> 0;
+        h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+        return (h ^ (h >>> 16)) >>> 0;
+      }
+      // Ordre conseillé : l'ordre des Réglages, puis (option) regroupé par couleur
+      // pour changer moins souvent de couleur sur le site.
+      function orderTodo(todo, order, wantKeys, groupColor) {
+        const out = todo.slice();
+        if (order === "random") out.sort((a, b) => cellHash(a.c, a.r) - cellHash(b.c, b.r));
+        else if (order === "borders") {
+          const d = depthMap(wantKeys);
+          out.sort((a, b) => (d.get(a.c + "," + a.r) ?? 0) - (d.get(b.c + "," + b.r) ?? 0) || a.r - b.r || a.c - b.c);
+        } else out.sort((a, b) => a.r - b.r || a.c - b.c);
+        if (groupColor) {
+          const first = new Map();
+          out.forEach((t, i) => first.has(t.h) || first.set(t.h, i));
+          out.sort((a, b) => first.get(a.h) - first.get(b.h)); // tri stable : l'ordre est gardé dans chaque couleur
+        }
+        return out;
+      }
+      // Combien des premières cases de la liste on peut payer avec `credits`.
+      function affordable(todo, credits, unlimited) {
+        if (unlimited) return { count: todo.length, cost: todo.reduce((s, t) => s + t.cost, 0) };
+        let cost = 0,
+          count = 0;
+        for (const t of todo) {
+          if (cost + t.cost > credits) break;
+          cost += t.cost;
+          count++;
+        }
+        return { count, cost };
+      }
+      // Secondes d'attente avant d'avoir `need` crédits (1 crédit / refill s) ; null si solde inconnu.
+      function creditWait(need, credits, nextIn, unlimited, refill) {
+        if (!need || unlimited) return 0;
+        if (credits == null) return null;
+        const missing = need - Math.max(0, credits);
+        if (missing <= 0) return 0;
+        return (nextIn != null ? nextIn : refill) + (missing - 1) * refill;
+      }
+      // Segments d'une même couleur, horizontaux ou verticaux, posables d'un coup au Trait.
+      // Glouton : les plus longs d'abord, chaque case dans un seul segment.
+      function lineRuns(todo, minLen) {
+        const at = new Map(todo.map((t) => [t.c + "," + t.r, t]));
+        const cands = [];
+        for (const [dc, dr] of [[1, 0], [0, 1]])
+          for (const t of todo) {
+            const prev = at.get(t.c - dc + "," + (t.r - dr));
+            if (prev && prev.h === t.h) continue; // pas le début d'un segment
+            const cells = [t];
+            let n = at.get(t.c + dc + "," + (t.r + dr));
+            while (n && n.h === t.h) {
+              cells.push(n);
+              n = at.get(n.c + dc + "," + (n.r + dr));
+            }
+            if (cells.length >= minLen) cands.push(cells);
+          }
+        cands.sort((a, b) => b.length - a.length);
+        const used = new Set(),
+          runs = [];
+        for (const cells of cands) {
+          // coupe le segment aux cases déjà prises par un segment plus long
+          const pieces = [];
+          let cur = [];
+          for (const t of cells) {
+            if (used.has(t)) {
+              pieces.push(cur);
+              cur = [];
+            } else cur.push(t);
+          }
+          pieces.push(cur);
+          for (const piece of pieces)
+            if (piece.length >= minLen) {
+              runs.push(piece);
+              piece.forEach((t) => used.add(t));
+            }
+        }
+        runs.sort((a, b) => b.length - a.length);
+        return runs.map((cells) => ({
+          h: cells[0].h,
+          c1: cells[0].c,
+          r1: cells[0].r,
+          c2: cells[cells.length - 1].c,
+          r2: cells[cells.length - 1].r,
+          n: cells.length,
+          cost: cells.reduce((s, t) => s + t.cost, 0),
+        }));
+      }
+      // Partage d'une zone entre membres : bandes de lignes contiguës d'autant de cases voulues.
+      // Calculé sur les cases VOULUES (pas sur ce qui manque) : le découpage ne bouge pas quand
+      // le canvas change, et chaque membre obtient le même résultat. cells : ["c,r"].
+      function splitBands(cells, k) {
+        const sorted = cells
+          .map((key) => key.split(",").map(Number))
+          .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+        const size = Math.ceil(sorted.length / Math.max(1, k));
+        const bands = [];
+        for (let i = 0; i < k; i++) {
+          const part = sorted.slice(i * size, (i + 1) * size);
+          bands.push({
+            r1: part.length ? part[0][1] : null,
+            r2: part.length ? part[part.length - 1][1] : null,
+            keys: new Set(part.map(([c, r]) => c + "," + r)),
+          });
+        }
+        return bands;
+      }
+      // Ma part de chaque projet : membres triés par pseudo (ordre identique pour tous).
+      function projectShares(want, projects) {
+        const byProject = new Map();
+        for (const [key, v] of want)
+          if (v[3]) (byProject.get(v[3]) || byProject.set(v[3], []).get(v[3])).push(key);
+        const out = [];
+        for (const [pid, cells] of byProject) {
+          const p = projects.find((x) => x.id === pid);
+          if (!p || !p.members.length) continue;
+          const members = p.members.slice().sort((a, b) => a.username.localeCompare(b.username));
+          const bands = splitBands(cells, members.length);
+          out.push({
+            project: p,
+            parts: members.map((m, i) => ({ member: m, ...bands[i] })),
+            mine: bands[members.findIndex((m) => m.me)] || null,
+          });
+        }
+        return out;
+      }
+      // Boîte englobante absolue d'un calque : ce qu'il faut saisir dans le Masque du site.
+      function maskBox(l) {
+        let x0 = Infinity,
+          y0 = Infinity,
+          x1 = -Infinity,
+          y1 = -Infinity;
+        for (const [dx, dy] of l.pixels) {
+          x0 = Math.min(x0, dx);
+          y0 = Math.min(y0, dy);
+          x1 = Math.max(x1, dx);
+          y1 = Math.max(y1, dy);
+        }
+        if (x0 === Infinity) return null;
+        return { x: l.x + x0, y: l.y + y0, w: x1 - x0 + 1, h: y1 - y0 + 1, dx: x0, dy: y0 };
+      }
+      // </plan>
+
+      function todoLayers() {
+        const scope = $("todoScope").value;
+        if (scope === "active") return S.layers.filter((l) => l.canvas === S.canvas && l.active);
+        const l = selLayer();
+        return l && l.canvas === S.canvas ? [l] : [];
+      }
+      function renderTodo() {
+        const TODO_LIST_MAX = 60, // lignes affichées
+          TODO_MARKS_MAX = 300; // cases repérées sur la grille
+        if (!$("todoSec")) return;
+        S.todoCredits = (S.status || {}).credits;
+        const layers = todoLayers();
+        S.todoMarks = null;
+        if (!S.board || !layers.length) {
+          $("todoSum").textContent = !S.board
+            ? "Canvas pas encore lu."
+            : $("todoScope").value === "active"
+              ? "Aucun calque surveillé sur ce canvas."
+              : "Sélectionne un calque.";
+          $("todoList").innerHTML = $("todoRuns").innerHTML = "";
+          return;
+        }
+        // ordre des calques = ordre d'affichage (le dernier au-dessus)
+        const ordered = S.layers.filter((l) => layers.includes(l));
+        const { todo, want } = planTodo(ordered, S.board.map, inBoard);
+        let list = orderTodo(todo, S.statusOrder || "rows", [...want.keys()], $("todoGroup").checked);
+        const shares = projectShares(want, S.projects || []);
+        $("todoMine").parentElement.hidden = !shares.length;
+        $("todoShare").innerHTML = shares
+          .map(
+            (sh) =>
+              `Projet « ${escHtml(sh.project.name)} » : ` +
+              sh.parts
+                .map((pt) => {
+                  const rows = pt.r1 == null ? "rien" : pt.r1 === pt.r2 ? `ligne ${pt.r1}` : `lignes ${pt.r1}–${pt.r2}`;
+                  return pt.member.me ? `<b>toi ${rows}</b>` : `${escHtml(pt.member.username)} ${rows}`;
+                })
+                .join(" · "),
+          )
+          .join("<br>");
+        if ($("todoMine").checked && shares.length) {
+          const proj = new Set(shares.map((sh) => sh.project.id));
+          const mine = new Set(shares.flatMap((sh) => (sh.mine ? [...sh.mine.keys] : [])));
+          list = list.filter((t) => {
+            const k = t.c + "," + t.r;
+            return !proj.has(want.get(k)[3]) || mine.has(k);
+          });
+        }
+        const st = S.status || {};
+        const total = list.reduce((s, t) => s + t.cost, 0);
+        const can = affordable(list, Math.max(0, st.credits || 0), !!st.unlimited);
+        const wait = creditWait(total, st.credits, st.nextCredit, !!st.unlimited, REFILL_SEC);
+        if (!list.length) {
+          $("todoSum").textContent = `Tout est en place (${want.size} cases).`;
+          $("todoList").innerHTML = $("todoRuns").innerHTML = "";
+          draw();
+          return;
+        }
+        const prot = list.filter((t) => t.prot > 0).length;
+        $("todoSum").innerHTML =
+          `<b>${list.length}</b> case(s) à poser · coût <b>${total}</b> crédit(s)` +
+          (prot ? ` (dont ${prot} protégée(s))` : "") +
+          "<br>" +
+          (st.unlimited
+            ? "Crédits illimités : tout est posable."
+            : st.credits == null
+              ? "Solde inconnu (cookie Codawar ?)."
+              : `Tu as ${st.credits} crédit(s) : <b>${can.count}</b> posable(s) maintenant` +
+                (can.count < list.length && wait != null ? ` · le reste dans ~${fmtDur(wait)}` : ""));
+        const runs = lineRuns(list, 3).slice(0, 10);
+        $("todoRuns").innerHTML = runs.length
+          ? runs
+              .map(
+                (u, i) =>
+                  `<span data-run="${i}" title="Mode Trait : ${u.n} cases en une seule pose, ${u.cost} crédit(s)"><i class="sw" style="display:inline-block;width:10px;height:10px;background:${escHtml(u.h)};border:1px solid #000"></i>Trait (${u.c1}, ${u.r1}) → (${u.c2}, ${u.r2}) · ${u.n}</span>`,
+              )
+              .join("")
+          : "";
+        S.todoRunsData = runs;
+        S.todoListData = list;
+        $("todoList").innerHTML = list
+          .slice(0, TODO_LIST_MAX)
+          .map(
+            (t, i) =>
+              `<div class="todo-item${i >= can.count ? " later" : ""}${S.todoFocus && S.todoFocus[0] === t.c && S.todoFocus[1] === t.r ? " focus" : ""}" data-i="${i}">` +
+              `<span class="n">#${i + 1}</span><span>(${t.c}, ${t.r})</span>` +
+              `<i class="sw" style="background:${escHtml(t.h)}"></i><code>${escHtml(t.h)}</code>` +
+              (t.owner ? `<span class="hint" title="occupée par">${escHtml(t.owner)}${t.prot ? " · niv. " + t.prot : ""}</span>` : "") +
+              `<span class="cost">${t.cost} cr.</span></div>`,
+          )
+          .join("") +
+          (list.length > TODO_LIST_MAX ? `<div class="hint">… et ${list.length - TODO_LIST_MAX} autre(s)</div>` : "");
+        if ($("todoShow").checked)
+          S.todoMarks = list.slice(0, Math.min(TODO_MARKS_MAX, Math.max(can.count, 20))).map((t) => [t.c, t.r]);
+        draw();
+      }
+      $("todoList").addEventListener("click", (e) => {
+        const it = e.target.closest(".todo-item");
+        if (!it) return;
+        const t = (S.todoListData || [])[+it.dataset.i];
+        if (!t) return;
+        S.todoFocus = [t.c, t.r];
+        centerOn(t.c + 0.5, t.r + 0.5);
+        document.querySelectorAll(".todo-item.focus").forEach((x) => x.classList.remove("focus"));
+        it.classList.add("focus");
+        try {
+          navigator.clipboard.writeText(`${t.c} ${t.r}`);
+        } catch {}
+      });
+      $("todoRuns").addEventListener("click", (e) => {
+        const it = e.target.closest("[data-run]");
+        const u = it && (S.todoRunsData || [])[+it.dataset.run];
+        if (!u) return;
+        S.todoFocus = [u.c1, u.r1];
+        centerOn((u.c1 + u.c2) / 2 + 0.5, (u.r1 + u.r2) / 2 + 0.5);
+      });
+      ["todoScope", "todoGroup", "todoShow", "todoMine"].forEach((id) =>
+        $(id).addEventListener("change", () => {
+          savePref(id, $(id).type === "checkbox" ? ($(id).checked ? "1" : "0") : $(id).value);
+          renderTodo();
+        }),
+      );
+      $("todoScope").value = getPref("todoScope", "sel");
+      $("todoGroup").checked = getPref("todoGroup", "0") === "1";
+      $("todoShow").checked = getPref("todoShow", "1") === "1";
+      $("todoMine").checked = getPref("todoMine", "0") === "1";
+      $("todoMask").onclick = () => {
+        const l = selLayer();
+        if (!l) return toast("Sélectionne un calque");
+        exportMask(l, $("todoMaskMissing").checked);
+      };
+      // PNG 1 pixel = 1 case, cases vides transparentes, à importer dans « Masque… » sur le site.
+      function exportMask(l, onlyMissing) {
+        const box = maskBox(l);
+        if (!box) return toast("Calque vide");
+        if (Math.max(box.w, box.h) > 1000)
+          toast("Plus de 1000 cases de côté : le site réduira l'image, vérifie Largeur/Hauteur");
+        const cv = document.createElement("canvas");
+        cv.width = box.w;
+        cv.height = box.h;
+        const ctx = cv.getContext("2d");
+        let n = 0;
+        for (const [dx, dy, h] of l.pixels) {
+          if (onlyMissing && l.canvas === S.canvas && boardColor(l.x + dx, l.y + dy) === h) continue;
+          ctx.fillStyle = h;
+          ctx.fillRect(dx - box.dx, dy - box.dy, 1, 1);
+          n++;
+        }
+        if (!n) return toast("Rien à exporter : tout est déjà en place");
+        cv.toBlob((blob) => {
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = (l.name || "calque").replace(/[^\w-]+/g, "_") + "_masque.png";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        }, "image/png");
+        const txt = `Colonne (X) ${box.x} · Ligne (Y) ${box.y} · Largeur ${box.w} · Hauteur ${box.h}`;
+        $("todoMaskInfo").innerHTML =
+          `Sur le site : Options → <b>Masque…</b>, importe l'image puis saisis<br><b>${txt}</b><br>` +
+          "Garde les proportions ; « Adapter aux couleurs de la palette » est inutile (couleurs déjà Codawar).";
+        toast(`Masque exporté — ${txt}`);
+      }
+
+      // ------------------------------------------------------------------ Alertes
+      async function loadNotify() {
+        try {
+          const d = await fetch("/api/notify").then((r) => r.json());
+          if (!d.success) return;
+          $("nNtfy").value = d.ntfy || "";
+          $("nDiscord").value = d.discord || "";
+        } catch {}
+        $("nBrowser").checked =
+          getPref("browserNotify", "0") === "1" &&
+          "Notification" in window &&
+          Notification.permission === "granted";
+      }
+      function nMsg(t) {
+        $("nMsg").textContent = t;
+        setTimeout(() => $("nMsg").textContent === t && ($("nMsg").textContent = ""), 5000);
+      }
+      $("nSave").onclick = async () => {
+        const r = await post("/api/notify", {
+          ntfy: $("nNtfy").value.trim(),
+          discord: $("nDiscord").value.trim(),
+        });
+        if (!r.success) return nMsg(r.message || "refusé");
+        $("nNtfy").value = r.ntfy || "";
+        $("nDiscord").value = r.discord || "";
+        nMsg("enregistré");
+      };
+      $("nTest").onclick = async () => {
+        nMsg("envoi…");
+        const r = await post("/api/notify/test", {});
+        if (r.results)
+          nMsg(
+            Object.entries(r.results)
+              .map(([k, e]) => `${k} : ${e ? "échec (" + e + ")" : "ok"}`)
+              .join(" · "),
+          );
+        else nMsg(r.message || "échec");
+        browserNotify("Codawar Pixel Studio", "Test d'alerte : ça marche.");
+      };
+      function loadReminders() {
+        const r = (S.prefs || {}).reminders || {};
+        $("rChests").checked = !!r.chests;
+        $("rCredits").checked = !!r.credits;
+        $("rTdCap").checked = !!r.tdCap;
+      }
+      ["rChests", "rCredits", "rTdCap"].forEach((id) =>
+        $(id).addEventListener("change", async () => {
+          const reminders = {
+            chests: $("rChests").checked,
+            credits: $("rCredits").checked,
+            tdCap: $("rTdCap").checked,
+          };
+          S.prefs = { ...(S.prefs || {}), reminders };
+          const r = await post("/api/account", { prefs: S.prefs });
+          nMsg(r && r.success === false ? r.message || "refusé" : "rappels enregistrés");
+        }),
+      );
+      $("nBrowser").onchange = async (e) => {
+        if (!e.target.checked) return savePref("browserNotify", "0");
+        if (!("Notification" in window)) {
+          e.target.checked = false;
+          return nMsg("navigateur sans notifications");
+        }
+        const perm = await Notification.requestPermission();
+        e.target.checked = perm === "granted";
+        savePref("browserNotify", e.target.checked ? "1" : "0");
+        if (!e.target.checked) nMsg("permission refusée par le navigateur");
+      };
+      function browserNotify(title, body) {
+        if (getPref("browserNotify", "0") !== "1") return;
+        if (!("Notification" in window) || Notification.permission !== "granted") return;
+        try {
+          new Notification(title, { body, tag: title });
+        } catch {}
+      }
+
       // menu déroulant des canvas (liste lue sur le site)
       async function loadCanvasList() {
         let list = [];
@@ -5193,7 +5395,6 @@ CODA</textarea
           localStorage.setItem("canvas", S.canvas);
         } catch {}
         S.board = null;
-        S.pending = [];
         loadBoard(0);
       }
       $("canvasName").addEventListener("change", (e) => {
@@ -5202,13 +5403,6 @@ CODA</textarea
         renderLayersList();
       });
       $("btnRefresh").onclick = () => loadBoard(0);
-      $("btnPause").onclick = () =>
-        post("/api/pause", { paused: !(S.status && S.status.paused) });
-      $("btnClear").onclick = () => {
-        post("/api/queue/clear");
-        S.pending = [];
-        draw();
-      };
 
       // ------------------------------------------------------------------ Polling
       async function pollStatus() {
@@ -5221,13 +5415,7 @@ CODA</textarea
             return;
           } // session expirée
           S.status = s;
-          S.pending = s.pending;
-          // file / débit du canvas courant (total tous canvas entre crochets s'il diffère)
-          $("hQueue").textContent =
-            s.queueHere +
-            (s.queue !== s.queueHere ? ` [${s.queue}]` : "") +
-            (s.inflight ? ` (+${s.inflight} en cours)` : "");
-          $("hRate").textContent = s.rate;
+          if (s.credits !== S.todoCredits) renderTodo(); // nouveau solde : « posables maintenant » change
           $("hWallet").textContent = s.unlimited
             ? "illimité"
             : s.credits != null
@@ -5240,32 +5428,29 @@ CODA</textarea
                     ? " · max atteint"
                     : "")
               : "–";
-          $("btnPause").textContent = s.paused ? "Reprendre" : "Pause";
-          $("btnPause").classList.toggle("on", s.paused);
-          $("fPlaced").textContent = s.placed;
-          $("fSkipped").textContent = s.skipped;
-          $("fErr").textContent = s.errors;
           const act = S.layers.filter((l) => l.active).length;
           $("fGuard").textContent =
-            (s.blocked ? "BLOQUÉ : " + s.blocked + " · " : "") +
-            (s.defending
-              ? `DÉFENSE (réparation rapide ${s.defending}s) · `
-              : "") +
+            (s.halted ? "LECTURES ARRÊTÉES : " + s.halted + " · " : "") +
+            (s.closed ? "canvas fermé · " : "") +
             (!s.unlimited && s.credits != null
               ? `${s.credits} crédit(s)${s.refillPerMin ? ` +${s.refillPerMin}/min` : ""}${s.nextCredit != null ? ` · prochain dans ${fmtDur(s.nextCredit)}` : ""} · `
               : "") +
             (act
-              ? `${act} calque(s) protégé(s) · vérif. dans ${s.nextGuard}s`
+              ? `${act} calque(s) surveillé(s) · vérif. dans ${s.nextGuard}s`
               : "aucun calque actif");
           // alerte vandalisme : notifie une seule fois chaque nouvelle alerte
           if (s.vandalAlert && s.vandalAlert.t !== S.lastVandal) {
             const fresh = Date.now() / 1000 - s.vandalAlert.t < 120;
-            if (S.lastVandal !== undefined && fresh)
-              toast(
-                `« ${s.vandalAlert.layer} » attaqué : ${s.vandalAlert.count} pixels écrasés par ${s.vandalAlert.who}`,
-              );
+            if (S.lastVandal !== undefined && fresh) {
+              const txt = `« ${s.vandalAlert.layer} » attaqué : ${s.vandalAlert.count} pixels écrasés par ${s.vandalAlert.who} — à réparer sur le site`;
+              toast(txt);
+              browserNotify("Vandalisme", txt);
+            }
             S.lastVandal = s.vandalAlert.t;
           }
+          if (s.halted && s.halted !== S.lastHalted)
+            browserNotify("Codawar demande une vérification", s.halted);
+          S.lastHalted = s.halted;
           const log = $("log"),
             atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 5;
           log.innerHTML = s.logs
@@ -5283,7 +5468,7 @@ CODA</textarea
         try {
           if (!drag) await loadBoard(2);
         } catch {}
-        setTimeout(pollBoard, 3000);
+        setTimeout(pollBoard, 30000);
       }
       async function pollStats() {
         try {
@@ -5993,18 +6178,6 @@ CODA</textarea
           px.map(([c, r, h]) => [c - ox, r - oy, h]),
         );
       };
-      $("tlPose").onclick = () => {
-        if (!tlFrame()) return toast("Aucun instantané affiché");
-        if (!S.board) return toast("Canvas pas chargé");
-        const px = tlDiff(tlRestorePixels());
-        if (!px.length) return toast("Déjà identique au canvas actuel");
-        px.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-        post("/api/place", { canvas: S.canvas, pixels: px, front: true });
-        px.forEach(([c, r, h]) => setBoardPixel(c, r, h));
-        draw();
-        toast(`Restauration : ${px.length} pixel(s) en file`);
-        updateTlSelInfo();
-      };
 
       // ------------------------------------------------------------------ Authentification
       let authMode = "login",
@@ -6058,8 +6231,9 @@ CODA</textarea
         buildPalette();
         buildTextPalette();
         setColor(getPref("color", "#000000"));
-        setTool(getPref("tool", "paint"));
-        setTarget(getPref("target", "direct"));
+        const savedTool = getPref("tool", "paint");
+        setTool(savedTool === "destroy" ? "paint" : savedTool); // outil v1 retiré
+        setTarget("layer");
         S.grid = getPref("grid", "1") === "1";
         $("btnGrid").classList.toggle("on", S.grid);
         new ResizeObserver(resize).observe(scr);

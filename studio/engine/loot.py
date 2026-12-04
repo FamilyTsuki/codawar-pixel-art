@@ -1,20 +1,14 @@
-"""Coffres, lootboxes, bits et outils de destruction (nouveautés Codawar).
+"""Coffres, lootboxes, bits et inventaire : LECTURE SEULE.
 
-Lecture : GET /lootbox (bits, coffres, inventaire, prix…) + GET /me (joueur).
-Actions : POST /lootbox/daily-chest-claims, /hourly-chest-claims, /openings,
-/batch-openings et POST /canvases/<id>/tools. Chaque action porte un requestId (UUID)
-pour que le serveur ne l'applique qu'une fois même si on la renvoie.
+GET /lootbox (bits, coffres, inventaire, prix…) + GET /me (joueur). Réclamer un coffre,
+ouvrir une lootbox ou utiliser un outil se fait à la main sur le site (règle Codawar).
 """
 
 import threading
 import time
-import uuid
 
 from .. import config
-from ..codawar import seg
-from .journal import audience
 
-CHEST_PATHS = {"daily": "/lootbox/daily-chest-claims", "hourly": "/lootbox/hourly-chest-claims"}
 CHEST_NAMES = {"daily": "coffre quotidien", "hourly": "coffre 2 h"}
 
 ITEM_NAMES = {
@@ -52,11 +46,10 @@ def describe_rewards(value):
 
 
 class LootService:
-    def __init__(self, client, store, journal, pacer):
+    def __init__(self, client, store, journal):
         self.client = client
         self.store = store
         self.journal = journal
-        self.pacer = pacer  # cadence partagée avec les poses de pixels
         self._lock = threading.Lock()
         self._cache = {}  # cookie -> (t, {"overview": GET /lootbox, "player": GET /me})
 
@@ -84,98 +77,6 @@ class LootService:
         with self._lock:
             self._cache[cookie] = (time.time(), data)
         return data
-
-    def _forget(self, cookie):
-        with self._lock:
-            self._cache.pop(cookie, None)
-
-    # -- actions
-    def _post(self, cookie, path, body):
-        res = self.client.post(path, body, cookie)
-        self._forget(cookie)  # bits / inventaire ont changé
-        return res
-
-    def claim(self, cookie, kind):
-        res = self._post(cookie, CHEST_PATHS[kind], {"requestId": str(uuid.uuid4())})
-        if res.get("status") == "success":
-            self.journal.log(f"{CHEST_NAMES[kind].capitalize()} ouvert : {describe_rewards(res.get('value'))}",
-                             to=audience([cookie]))
-        return res
-
-    def open_lootboxes(self, cookie, many=False, tier=None):
-        """Achète et ouvre une lootbox (ou une série) du palier `tier` (le moins cher par défaut)."""
-        ov = (self.overview(cookie) or {}).get("overview") or {}
-        boxes = [b for b in ov.get("lootboxes") or [] if isinstance(b, dict) and b.get("tier")]
-        if tier is None and boxes:
-            tier = min(boxes, key=lambda b: b.get("price") or 0)["tier"]
-        if not tier:
-            return {"status": "rejected", "code": "NO_LOOTBOX_TIER", "message": "palier de lootbox inconnu"}
-        pu = ov.get("powerUps") or {}
-        body = {"requestId": str(uuid.uuid4()), "tier": tier,
-                # le site renvoie les bonus affichés : le serveur refuse si l'état a changé entre-temps
-                "luckBonusPercent": (pu.get("luck") or {}).get("bonusPercent", 0),
-                "allianceLuckPoints": pu.get("allianceLuckPoints", 0),
-                "tagLuckPoints": pu.get("tagLuckPoints", 0)}
-        res = self._post(cookie, "/lootbox/batch-openings" if many else "/lootbox/openings", body)
-        if res.get("status") == "success":
-            v = res.get("value") or {}
-            self.journal.log(f"Lootbox{'es' if many else ''} ouverte{'s' if many else ''} : {describe_rewards(v)}",
-                             to=audience([cookie]))
-        return res
-
-    def use_tool(self, cookie, canvas, tool, col, row):
-        """Outil de destruction sur une case. allyOverwrite=False : on ne touche pas aux alliés.
-
-        Un outil compte comme une pose pour Codawar : il passe par la cadence partagée,
-        sinon il s'ajoute aux poses de la file dans la même seconde et le compte est exclu.
-        """
-        left = self.pacer.pause_remaining(cookie)
-        if left:
-            return {"status": "rejected", "code": "ACCOUNT_PAUSED",
-                    "message": f"compte en pause {left} s (exclusion ou refus récent)"}
-        if not self.pacer.wait_turn(cookie):
-            return {"status": "rejected", "code": "PACED_OUT",
-                    "message": "cadence maximale atteinte, réessaie dans un instant"}
-        try:
-            res = self._post(cookie, f"/canvases/{seg(canvas)}/tools",
-                             {"toolId": tool, "column": int(col), "row": int(row), "requestId": str(uuid.uuid4())})
-        finally:
-            self.pacer.release(cookie)
-        code = res.get("code") or ""
-        if res.get("status") == "success":
-            self.journal.log(f"{ITEM_NAMES.get(tool, tool)} utilisée en ({col}, {row}) sur « {canvas} »", "warning",
-                             to=audience([cookie]))
-        elif code == "STUDENT_TIMED_OUT":
-            self.pacer.pause(cookie, config.TIMEOUT_PAUSE)
-        elif code == "PLACEMENT_RATE_LIMITED":
-            self.pacer.pause(cookie, 5)
-        return res
-
-    # -- coffres automatiques
-    def loop(self):
-        while True:
-            time.sleep(config.LOOT_INTERVAL)
-            try:
-                self.claim_available()
-            except Exception as e:
-                print(f"loot: {e}", flush=True)
-
-    def claim_available(self):
-        """Ouvre les coffres des comptes qui ont coché le réglage, chacun avec SON cookie."""
-        cookies = {u["cookie"] for u in self.store.users_with_cookie()
-                   if u.get("cookie") and (u.get("prefs") or {}).get("autoChests")}
-        for cookie in cookies:
-            data = self.overview(cookie, max_age=0)
-            ov = (data or {}).get("overview") or {}
-            if ov.get("isTimedOut"):
-                continue
-            for kind in ("daily", "hourly"):
-                if _chest_ready(ov.get(f"{kind}Chest"), ov.get("serverTime")):
-                    res = self.claim(cookie, kind)
-                    if res.get("status") != "success":
-                        self.journal.log_throttled(("coffre", kind),
-                                                   f"Coffre non ouvert ({kind}) : {res.get('code') or res.get('message')}",
-                                                   "warning", every=3600, to=audience([cookie]))
 
 
 def _chest_ready(chest, server_time):

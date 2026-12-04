@@ -1,53 +1,47 @@
-"""Tower Defense Codawar : pilote automatique qui maximise les bits gagnés.
+"""Tower Defense Codawar : CONSEILLER en lecture seule (GET /tower-defense).
+
+Règle Codawar : aucun programme ne joue au Tower Defense à la place du joueur. Ce module
+lit l'état, estime la force et propose quoi faire ; le joueur agit lui-même sur le site
+(les vagues enchaînées natives du jeu restent permises).
 
 Règles du jeu (lues dans le bundle client de Codawar) :
 - rendement passif = yieldBasePerHour + yieldPerJalonPerHour x record (2 + 0,25 x jalon bits/h),
   plafonné à idleCapHours (12 h) sans collecte ;
 - chaque Bug tué rapporte des bits, d'autant plus que la vague est haute, jusqu'à
-  killBitsToday.maximumBits par jour (vagues gagnées OU perdues) ;
-- une amélioration coûte upgradeBaseCost x upgradeCostGrowth^(niveau-1) et donne
-  powerPerLevel de puissance en plus ; un slot coûte slotBaseCost x slotCostGrowth^(n-2) ;
-- la place des tourelles compte : un tir ne touche que la portion du chemin à portée.
+  killBitsToday.maximumBits par jour ;
+- la place des tourelles compte : un tir ne touche que la portion du chemin à portée
+  (portée null = tout le trajet) ;
+- fusion : 3 tourelles du même type et de la même note (2 en légendaire, mythique ou secret),
+  note < 5, rareté « limitée » exclue ; la tourelle gardée prend la note suivante et le plus
+  haut niveau des participantes, pour FUSION_PRICES[note] bits. L'API donne ses dégâts
+  après fusion (nextStars) et après amélioration (nextLevel).
 
-Une vague se joue comme dans le navigateur : POST /tower-defense/waves puis
-POST /tower-defense/waves/finishes. Le client n'envoie jamais l'issue, le serveur la calcule et impose
-la durée (TOWER_DEFENSE_WAVE_NOT_FINISHED tant qu'elle n'est pas écoulée).
-
-Le « cerveau » (Brain) apprend, par compte, quelle force bat quelle vague :
+Le « cerveau » (Brain) apprend, par compte et par mode, quelle force bat quelle vague :
     vague w gagnée  <=>  P >= k x g^w
-avec P = somme(DPS x longueur de chemin à portée) des tourelles posées. g (croissance de la
-difficulté par vague) et k sont ajustés sur l'historique des victoires et défaites. Un achat
-qui fait passer la force de P à P' vaut ln(P'/P)/ln(g) jalons, soit 6 bits/jour chacun : le
-pilote achète l'option au meilleur rapport valeur/coût tant qu'elle se rembourse sur l'horizon
-choisi (prefs.tdHorizonDays), sans descendre sous la réserve (prefs.tdKeepBits).
+avec P = somme(DPS x longueur de chemin à portée) des tourelles posées. Sans jouer à la place
+du joueur, on n'observe que ses records : chaque fois que le record monte entre deux lectures,
+la nouvelle vague est notée gagnée avec la force du moment. Un achat qui fait passer la force
+de P à P' vaut ln(P'/P)/ln(g) jalons, soit 6 bits/jour chacun.
 """
 
 import collections
 import math
 import threading
 import time
-import uuid
 
 from .. import config
-from .journal import audience
 from .wallet import account_key
 
-# Actions -> (chemin POST, champs du corps après requestId). API REST /api/v1/tower-defense.
-TD_ACTIONS = {
-    "collect": ("/tower-defense/yield-collections", ()),
-    "place": ("/tower-defense/towers/placements", ("towerId", "slot")),
-    "remove": ("/tower-defense/towers/removals", ("towerId",)),
-    "upgrade": ("/tower-defense/towers/upgrades", ("towerId",)),
-    "slot": ("/tower-defense/slots", ("slot",)),
-    "start": ("/tower-defense/waves", ("wave", "speed", "mode")),
-    "finish": ("/tower-defense/waves/finishes", ("runId",)),
-}
 MAX_WAVE = 51  # vague finale d'un mode (record 51 = mode terminé)
 
 # Constantes du jeu (bundle client Codawar)
 YIELD_PER_JALON_H = 0.25
 POWER_PER_LEVEL = 0.08
 MAX_LEVEL = 50
+MAX_STARS = 5
+FUSION_PRICES = [0, 100, 200, 400, 800, 1600]  # prix d'une fusion vers la note i
+FUSION_PAIR_RARITIES = {"legendary", "mythic", "secret"}  # 2 exemplaires au lieu de 3
+LIMITED = "limited"
 # chemin des Bugs (en tuiles) et emplacements des slots 1..10 (colonne, ligne)
 PATH = [(0, 2.5), (20.5, 2.5), (20.5, 5.5), (3.5, 5.5), (3.5, 9.5), (24, 9.5)]
 SLOTS = [(3, 0), (9, 0), (15, 0), (21, 3), (16, 6), (12, 6), (7, 6), (1, 6), (10, 10), (19, 10)]
@@ -57,9 +51,7 @@ G_DEFAULT = 1.18          # a priori : santé +12 %/vague, plus de Bugs et plus 
 G_RANGE = (1.04, 1.45)
 OBS_MAX = 300
 HISTORY_MAX = 40
-FARM_MAX = 40             # vagues de farm dont on garde le rendement mesuré
-FARM_EMA = 0.3            # poids d'une nouvelle mesure de rendement
-FARM_EXPLORE_EVERY = 15   # une vague de farm sur N teste une vague voisine
+LAYOUT_MIN_GAIN = 0.01    # réorganisation conseillée au-delà de +1 % de force
 
 
 def _normalize(data):
@@ -93,17 +85,22 @@ def _path_points(step=0.05):
 
 
 _PTS, _STEP = _path_points()
+PATH_LENGTH = len(_PTS) * _STEP
 _COV = {}
 
 
 def coverage(slot, rng):
-    """Longueur de chemin (tuiles) à portée d'une tourelle de portée `rng` sur le slot."""
-    key = (slot, round(rng or 0, 2))
+    """Longueur de chemin (tuiles) à portée d'une tourelle de portée `rng` sur le slot.
+
+    rng None = portée « tout le trajet » : tout le chemin compte."""
+    if not 1 <= (slot or 0) <= len(SLOTS):
+        return 0.0
+    if rng is None:
+        return PATH_LENGTH
+    key = (slot, round(rng, 2))
     if key not in _COV:
-        if not 1 <= slot <= len(SLOTS):
-            return 0.0
         cx, cy = SLOTS[slot - 1][0] + 0.5, SLOTS[slot - 1][1] + 0.5
-        r2 = (rng or 0) ** 2
+        r2 = rng ** 2
         _COV[key] = sum(_STEP for x, y in _PTS if (x - cx) ** 2 + (y - cy) ** 2 <= r2)
     return _COV[key]
 
@@ -112,8 +109,9 @@ def _dps(t):
     return float(t.get("damagePerSecond") or 0)
 
 
-def strength(t, slot):
-    return _dps(t) * coverage(slot, t.get("rangeTiles") or 0)
+def strength(t, slot, dps=None):
+    """Contribution d'une tourelle posée sur `slot` (dps : valeur hypothétique, sinon actuelle)."""
+    return (_dps(t) if dps is None else float(dps)) * coverage(slot, t.get("rangeTiles"))
 
 
 def force(towers):
@@ -139,6 +137,18 @@ def _level_gain(level):
     return (1 + POWER_PER_LEVEL * level) / (1 + POWER_PER_LEVEL * (level - 1))
 
 
+def _next_dps(t, key):
+    """DPS donné par l'API après amélioration (nextLevel) ou fusion (nextStars), sinon None."""
+    nxt = t.get(key)
+    if isinstance(nxt, dict) and nxt.get("damagePerSecond") is not None:
+        return float(nxt["damagePerSecond"])
+    return None
+
+
+def _name(t):
+    return ((t.get("type") or {}).get("name")) or "tourelle"
+
+
 # ---------------------------------------------------------------- cerveau
 class Brain:
     """Modèle appris d'un compte : vague w gagnée <=> ln P >= lk + w ln g."""
@@ -147,43 +157,24 @@ class Brain:
         raw = raw or {}
         self.obs = collections.deque(raw.get("obs", []), maxlen=OBS_MAX)  # [P, vague, gagnée]
         self.history = collections.deque(raw.get("history", []), maxlen=HISTORY_MAX)
-        # vague -> [bits au plein tarif par vague (moyenne glissante), durée (s), nombre de mesures]
-        self.farm = {int(k): v for k, v in (raw.get("farm") or {}).items()}
-        self.farm_count = 0
+        self.last_record = raw.get("lastRecord")
         self.g, self.lk = G_DEFAULT, None
         self.fit()
 
     def to_raw(self):
-        return {"obs": list(self.obs), "history": list(self.history),
-                "farm": {str(k): v for k, v in self.farm.items()}}
+        return {"obs": list(self.obs), "history": list(self.history), "lastRecord": self.last_record}
 
-    # -- rendement du farm : bits par seconde selon la vague
-    def measure(self, wave, bits_full, secs):
-        """Enregistre une vague jouée : bits ramenés au plein tarif et durée réelle."""
-        if secs <= 0:
+    def seen(self, p, record, now=None):
+        """Lecture de l'état : un record qui monte = vague gagnée avec la force actuelle."""
+        if record is None:
             return
-        old = self.farm.get(wave)
-        if old:
-            a = FARM_EMA
-            self.farm[wave] = [old[0] * (1 - a) + bits_full * a, old[1] * (1 - a) + secs * a, old[2] + 1]
-        else:
-            self.farm[wave] = [bits_full, secs, 1]
-        if len(self.farm) > FARM_MAX:  # oublie la vague la moins mesurée
-            del self.farm[min(self.farm, key=lambda w: (self.farm[w][2], -abs(w - wave)))]
-
-    def rate(self, wave):
-        """Bits (plein tarif) par seconde de cycle pour une vague mesurée, sinon None."""
-        f = self.farm.get(wave)
-        if not f or f[1] <= 0:
-            return None
-        return f[0] / (f[1] + config.TD_WAVE_GAP)
-
-    def duration(self, wave):
-        """Durée attendue d'une vague (s) d'après les mesures proches, sinon None."""
-        if not self.farm:
-            return None
-        w = min(self.farm, key=lambda x: abs(x - wave))
-        return self.farm[w][1] if abs(w - wave) <= max(3, wave * 0.1) else None
+        if self.last_record is None:
+            if record > 0:  # première lecture : le record a été battu avec une force <= p
+                self.observe(p, record, True)
+        elif record > self.last_record:
+            self.observe(p, record, True)
+            self.history.append({"wave": record, "won": True, "frontier": True, "t": now or time.time()})
+        self.last_record = record
 
     def observe(self, p, wave, won):
         if p > 0:
@@ -225,75 +216,119 @@ class Brain:
         return max(0.0, math.log(p2 / p) / math.log(self.g))
 
     def lost_frontier(self, wave, p):
-        """Déjà perdu cette vague avec une force au moins égale ?"""
+        """Déjà perdu cette vague avec une force au moins égale ? (observations de la v1)"""
         return any(not won and w == wave and pp >= p * 0.999 for pp, w, won in self.obs)
 
-    def best_farm(self, p, record):
-        """Vague la plus haute (<= record) gagnée avec une force <= p, sinon record."""
-        wins = [w for pp, w, won in self.obs if won and pp <= p * 1.001 and w <= record]
-        losses = {w for pp, w, won in self.obs if not won and pp >= p * 0.999}
-        best = max(wins, default=record)
-        while best in losses and best > 1:
-            best -= 1
-        return max(1, min(record, best))
 
-    def farm_wave(self, p, record):
-        """Vague de farm qui rapporte le plus de bits par seconde (<= la plus haute gagnable).
-
-        Une vague basse finit plus vite mais paie moins par kill : on mesure. Les vagues
-        candidates (la plus haute gagnable, puis 3/4, 1/2, 1/4) sont essayées une fois, puis
-        on garde la meilleure en testant de temps en temps ses voisines (montée de colline)."""
-        top = self.best_farm(p, record)
-        cands = sorted({max(1, round(top * f)) for f in (1, 0.75, 0.5, 0.25)}, reverse=True)
-        for w in cands:
-            if w not in self.farm:
-                return w
-        known = [w for w in self.farm if w <= top]
-        best = max(known, key=self.rate, default=top)
-        self.farm_count += 1
-        if self.farm_count % FARM_EXPLORE_EVERY == 0:
-            step = max(1, top // 20)
-            for w in (best + step, best - step):
-                if 1 <= w <= top and (w not in self.farm or self.farm[w][2] < 3):
-                    return w
-        return best
+# ---------------------------------------------------------------- conseils
+def fusion_groups(towers):
+    """Fusions possibles : [(participantes, tourelle gardée, note visée)]."""
+    groups = collections.defaultdict(list)
+    for t in towers:
+        if t.get("rarity") == LIMITED or (t.get("stars") or 0) >= MAX_STARS:
+            continue
+        groups[((t.get("type") or {}).get("id"), t.get("stars") or 0)].append(t)
+    out = []
+    for (_tid, stars), ts in groups.items():
+        need = 2 if ts[0].get("rarity") in FUSION_PAIR_RARITIES else 3
+        if len(ts) < need:
+            continue
+        # base : la plus forte posée (sinon la plus haut niveau) ; copies : réserve et petits niveaux d'abord
+        base = max(ts, key=lambda t: (t.get("slot") is not None, t.get("level") or 1))
+        copies = sorted((t for t in ts if t is not base),
+                        key=lambda t: (t.get("slot") is not None, t.get("level") or 1))[:need - 1]
+        parts = [base] + copies
+        kept = next((t for t in parts if t.get("isStarter")), base)
+        out.append((parts, kept, stars + 1))
+    return out
 
 
-# ---------------------------------------------------------------- planification
-def plan(data, brain, horizon_days, keep_bits):
-    """Options d'achat classées par rentabilité. Rien n'est envoyé au serveur."""
+def _fusion_option(parts, kept, stars, p, brain):
+    placed = sorted((t for t in parts if t.get("slot") is not None),
+                    key=lambda t: (-(t.get("level") or 1), t["slot"]))
+    slot = kept.get("slot") or (placed[0]["slot"] if placed else None)
+    highest = max(parts, key=lambda t: t.get("level") or 1)
+    new_dps = _next_dps(highest, "nextStars")
+    p2 = p
+    if slot is not None and new_dps is not None:
+        p2 = p - sum(strength(t, t["slot"]) for t in placed) + strength(highest, slot, new_dps)
+    lost = [f"{_name(t)} niv. {t.get('level') or 1}" for t in parts if t is not kept]
+    where = f"slot {slot}" if slot is not None else "réserve"
+    return {"kind": "fusion", "cost": FUSION_PRICES[stars], "jalons": brain.jalons(p, p2) if p2 > p else 0.0,
+            "label": f"Fusion {_name(kept)} → note {stars} ({where})",
+            "detail": "disparaissent : " + ", ".join(lost) + " (améliorations perdues)"
+                      + ("" if new_dps is not None else " · gain inconnu"),
+            "ids": [t["id"] for t in parts]}
+
+
+def advise(data, brain, horizon_days, keep_bits):
+    """Conseils à appliquer à la main sur le site. Rien n'est envoyé au serveur.
+
+    {"buy": achats classés par rentabilité, "layout": réorganisation ou None,
+     "sell": tourelles de réserve inutiles, "farmWave": vague conseillée pour les kills}
+    """
     towers = data.get("towers") or []
     placed = [t for t in towers if t.get("slot") is not None]
     reserve = [t for t in towers if t.get("slot") is None]
     p = force(placed)
     bits_per_jalon = YIELD_PER_JALON_H * 24 * horizon_days
     budget = (data.get("bitBalance") or 0) - keep_bits
-    options = []
+    buy = []
     for t in placed:
         cost = t.get("upgradeCost")
-        if cost is None or (t.get("level") or 1) >= MAX_LEVEL:
+        level = t.get("level") or 1
+        if cost is None or level >= MAX_LEVEL:
             continue
-        p2 = p + strength(t, t["slot"]) * (_level_gain(t.get("level") or 1) - 1)
-        options.append({"kind": "upgrade", "towerId": t["id"], "cost": cost,
-                        "label": f"{t['type']['name']} niv. {(t.get('level') or 1) + 1} (slot {t['slot']})",
-                        "jalons": brain.jalons(p, p2)})
+        nxt = _next_dps(t, "nextLevel")
+        gain = strength(t, t["slot"], nxt) if nxt is not None else strength(t, t["slot"]) * _level_gain(level)
+        buy.append({"kind": "upgrade", "towerId": t["id"], "cost": cost,
+                    "label": f"Améliorer {_name(t)} niv. {level + 1} (slot {t['slot']})",
+                    "jalons": brain.jalons(p, p - strength(t, t["slot"]) + gain)})
+    # meilleure affectation gratuite des tourelles aux slots possédés (sert aussi au slot à acheter)
     owned = set(data.get("ownedSlots") or [])
+    best = best_layout(towers, sorted(owned)) if owned else {}
+    p_best = sum(strength(t, s) for s, t in best.items())
     cost = data.get("nextSlotCost")
-    if reserve and cost is not None and len(owned) < (data.get("maximumSlots") or 0):
+    left = [t for t in towers if t["id"] not in {b["id"] for b in best.values()}]
+    if left and cost is not None and len(owned) < (data.get("maximumSlots") or 0):
         free = [s for s in range(1, len(SLOTS) + 1) if s not in owned]
-        best = max(((strength(t, s), s, t) for t in reserve for s in free), default=None,
+        pick = max(((strength(t, s), s, t) for t in left for s in free), default=None,
                    key=lambda x: x[0])
-        if best and best[0] > 0:
-            options.append({"kind": "slot", "slot": best[1], "cost": cost,
-                            "label": f"slot {best[1]} pour {best[2]['type']['name']}",
-                            "jalons": brain.jalons(p, p + best[0])})
-    for o in options:
+        if pick and pick[0] > 0:  # gain compté après la réorganisation gratuite
+            buy.append({"kind": "slot", "slot": pick[1], "cost": cost,
+                        "label": f"Acheter le slot {pick[1]} pour {_name(pick[2])}",
+                        "jalons": brain.jalons(max(p, p_best), max(p, p_best) + pick[0])})
+    fusions = fusion_groups(towers)
+    for parts, kept, stars in fusions:
+        buy.append(_fusion_option(parts, kept, stars, p, brain))
+    for o in buy:
         o["value"] = o["jalons"] * bits_per_jalon
         o["roi"] = o["value"] / o["cost"] if o["cost"] else 0
         o["affordable"] = o["cost"] <= budget
         o["payback"] = (o["cost"] / (o["jalons"] * YIELD_PER_JALON_H * 24)) if o["jalons"] > 0 else None
-    options.sort(key=lambda o: o["roi"], reverse=True)
-    return options
+    buy.sort(key=lambda o: o["roi"], reverse=True)
+
+    layout = None
+    if (p > 0 and p_best > p * (1 + LAYOUT_MIN_GAIN)) or (p == 0 and p_best > 0):
+        moves = [{"slot": s, "tower": _name(t), "level": t.get("level") or 1,
+                  "from": t.get("slot")} for s, t in sorted(best.items()) if t.get("slot") != s]
+        layout = {"gainPercent": round((p_best / p - 1) * 100, 1) if p else None,
+                  "jalons": brain.jalons(p, p_best), "moves": moves}
+
+    # réserve inutile : ni dans la meilleure affectation, ni candidate à une fusion
+    useful = {t["id"] for t in best.values()} | {t["id"] for parts, _, _ in fusions for t in parts}
+    same = collections.Counter(((t.get("type") or {}).get("id"), t.get("stars") or 0) for t in towers)
+    sell = [{"towerId": t["id"], "label": f"{_name(t)} niv. {t.get('level') or 1}", "bits": t["recycleValue"],
+             "note": "a des doubles : garde-la si tu vises une fusion"
+                     if same[((t.get("type") or {}).get("id"), t.get("stars") or 0)] > 1 else ""}
+            for t in reserve
+            if t["id"] not in useful and t.get("recycleValue") is not None
+            and not t.get("isStarter") and not t.get("isPermanent")]
+    sell.sort(key=lambda o: -(o["bits"] or 0))
+    record = data.get("recordJalon") or 0
+    return {"buy": buy, "layout": layout, "sell": sell,
+            # chaque Bug paie plus à vague haute : rejouer le record (vagues enchaînées du jeu)
+            "farmWave": min(record, MAX_WAVE) if record else None}
 
 
 # ---------------------------------------------------------------- service
@@ -306,35 +341,22 @@ class TowerDefense:
         self._lock = threading.Lock()
         self._cache = {}  # cookie -> (t, overview)
         self._brains = {k: Brain(v) for k, v in ((runtime or {}).get("td") or {}).items()}
-        self._activity = {}  # account_key -> texte de l'action en cours
 
     # -- persistance
     def to_runtime(self):
         with self._lock:
             return {"td": {k: b.to_raw() for k, b in self._brains.items()}}
 
-    def brain(self, cookie):
-        key = account_key(cookie)
+    def brain(self, cookie, mode=None):
+        """Cerveau d'un compte pour un mode (la difficulté dépend du mode)."""
+        key = account_key(cookie) + (f":{mode}" if mode else "")
         with self._lock:
             if key not in self._brains:
-                self._brains[key] = Brain()
+                old = self._brains.get(account_key(cookie))  # cerveau v1, sans mode
+                self._brains[key] = Brain(old.to_raw() if old else None)
             return self._brains[key]
 
-    def _set_activity(self, cookie, text):
-        with self._lock:
-            self._activity[account_key(cookie)] = (time.time(), text)
-
-    # -- appels serveur
-    def _call(self, cookie, action, *args, request_id=None):
-        """POST d'une action Tower Defense ; la valeur (ou value.overview) est normalisée."""
-        path, fields = TD_ACTIONS[action]
-        body = {"requestId": request_id or str(uuid.uuid4()), **dict(zip(fields, args))}
-        res = self.client.post(path, body, cookie)
-        v = res.get("value")
-        if isinstance(v, dict):
-            _normalize(v.get("overview") if isinstance(v.get("overview"), dict) else v)
-        return res
-
+    # -- lecture
     @staticmethod
     def _ok(res):
         return res.get("status") == "success"
@@ -351,264 +373,11 @@ class TowerDefense:
         if not self._ok(res) or not isinstance(res.get("value"), dict):
             return hit[1] if hit else None
         data = _normalize(res["value"])
-        self._remember(cookie, data)
-        return data
-
-    def _remember(self, cookie, data):
-        if data:
-            with self._lock:
-                self._cache[cookie] = (time.time(), data)
-
-    def _forget(self, cookie):
+        placed = [t for t in data.get("towers") or [] if t.get("slot") is not None]
+        self.brain(cookie, data.get("selectedMode")).seen(force(placed), data.get("recordJalon"))
         with self._lock:
-            self._cache.pop(cookie, None)
-
-    def _retry(self, cookie, action, args, waits, tries, request_id=None):
-        """Appel répété tant que le serveur répond un code « réessayer » (waits: code -> s)."""
-        res = {}
-        for _ in range(tries):
-            res = self._call(cookie, action, *args, request_id=request_id)
-            wait = waits.get(res.get("code")) if res.get("status") != "success" else None
-            if wait is None:
-                return res
-            time.sleep(wait)
-        return res
-
-    def collect(self, cookie):
-        """Collecte les bits en attente. Renvoie la réponse telle quelle."""
-        res = self._call(cookie, "collect")
-        self._forget(cookie)
-        if self._ok(res):
-            v = res.get("value") or {}
-            self._remember(cookie, v.get("overview"))
-            gained = v.get("collectedBits", v.get("collected"))
-            self.journal.log(f"Tower Defense : {gained if gained is not None else '?'} bits collectés",
-                             to=audience([cookie]))
-        return res
-
-    # -- actions sur les tourelles
-    def _arrange(self, cookie, data):
-        """Pose les meilleures tourelles sur les slots qui couvrent le plus de chemin."""
-        towers = data.get("towers") or []
-        slots = list(data.get("ownedSlots") or [])
-        target = best_layout(towers, slots)
-        current = {t["slot"]: t for t in towers if t.get("slot") is not None}
-        p_now = force(towers)
-        p_best = sum(strength(t, s) for s, t in target.items())
-        # ne bouge que si le gain vaut la peine (ou s'il reste des slots vides à remplir)
-        empty = [s for s in slots if s not in current]
-        if p_best <= p_now * 1.01 and not (empty and any(s in target for s in empty)):
-            return data
-        moves = {s: t for s, t in target.items() if current.get(s, {}).get("id") != t["id"]}
-        if p_best <= p_now * 1.01:  # remplir les slots vides seulement
-            moves = {s: t for s, t in moves.items() if s in empty and t.get("slot") is None}
-        moving = {t["id"] for t in moves.values()}
-        for s, t in current.items():  # libère les slots visés et les tourelles déplacées
-            if s in moves or t["id"] in moving:
-                res = self._call(cookie, "remove", t["id"])
-                if not self._ok(res):
-                    return self.overview(cookie, max_age=0) or data
-                data = res.get("value") or data
-        for s, t in moves.items():
-            res = self._call(cookie, "place", t["id"], s)
-            if self._ok(res):
-                data = res.get("value") or data
-        self.journal.log(f"Tower Defense : tourelles réorganisées (force {p_now:,.0f} -> "
-                         f"{force(data.get('towers') or []):,.0f})".replace(",", " "),
-                         to=audience([cookie]))
+            self._cache[cookie] = (time.time(), data)
         return data
-
-    def _spend(self, cookie, data, prefs):
-        """Achète l'option la plus rentable tant qu'elle se rembourse sur l'horizon."""
-        brain = self.brain(cookie)
-        horizon = _num(prefs.get("tdHorizonDays"), config.TD_HORIZON_DAYS, 1, 365)
-        keep = _num(prefs.get("tdKeepBits"), 0, 0, 10 ** 9)
-        push = bool(prefs.get("tdPush"))  # dépense aussi sur les options non rentables
-        for _ in range(40):
-            opts = [o for o in plan(data, brain, horizon, keep)
-                    if o["roi"] >= 1 or (push and o["jalons"] > 0)]
-            if not opts:
-                break
-            best = opts[0]
-            if not best["affordable"]:
-                break  # on économise pour l'option la plus rentable
-            if best["kind"] == "upgrade":
-                res = self._call(cookie, "upgrade", best["towerId"])
-            else:
-                res = self._call(cookie, "slot", best["slot"])
-            if not self._ok(res):
-                self.journal.log_throttled(("td-buy",), f"Achat Tower Defense refusé : "
-                                           f"{res.get('code') or res.get('message')}",
-                                           "warning", every=3600, to=audience([cookie]))
-                break
-            data = res.get("value") or data
-            self.journal.log(f"Tower Defense : {best['label']} acheté {best['cost']} bits "
-                             f"(+{best['jalons']:.2f} jalon, rentable x{best['roi']:.1f})",
-                             to=audience([cookie]))
-            if best["kind"] == "slot":
-                data = self._arrange(cookie, data)
-        return data
-
-    # -- vagues
-    @staticmethod
-    def _run_wait(run, t0):
-        """Attente (s) annoncée par le serveur dans la vague lancée, sinon None."""
-        for k, v in (run or {}).items():
-            kl = k.lower()
-            if isinstance(v, str) and ("end" in kl or "finish" in kl):
-                ts = _ts(v)
-                if ts:
-                    return ts - t0
-            if isinstance(v, (int, float)) and "duration" in kl:
-                return v / 1000 if "ms" in kl or v > 1000 else v
-        return None
-
-    def run_wave(self, cookie, wave, speed=1, expected=None, mode="easy"):
-        """Lance la vague `wave` et attend son issue. Renvoie la valeur de fin, ou None.
-
-        `expected` : durée estimée (s) d'après les vagues déjà jouées. La valeur renvoyée
-        porte `_secs`, la durée réelle mesurée entre le départ et la fin acceptée."""
-        start = self._retry(cookie, "start", (wave, speed, mode),
-                            {"TOWER_DEFENSE_WAVE_START_TOO_SOON": 1, "SERVER_UNAVAILABLE": 2}, 12)
-        t0 = time.time()
-        if not self._ok(start):
-            self.journal.log_throttled(("td-wave",), f"Vague {wave} refusée : "
-                                       f"{start.get('code') or start.get('message')}",
-                                       "warning", every=3600, to=audience([cookie]))
-            return None
-        run = (start.get("value") or {}).get("run") or {}
-        run_id = run.get("id")
-        if not run_id:
-            return None
-        if not getattr(self, "_run_logged", False):  # aide à repérer les champs de durée
-            self._run_logged = True
-            print(f"towerdefense run fields: {sorted(run)}", flush=True)
-        announced = self._run_wait(run, t0)
-        wait = announced if announced is not None else (expected * 0.9 if expected else None)
-        time.sleep(max(1.0, wait) if wait is not None else config.TD_WAVE_FIRST_POLL)
-        # même requestId à chaque essai, comme le navigateur : la fin n'est comptée qu'une fois
-        req = str(uuid.uuid4())
-        tries = max(1, int(config.TD_WAVE_MAX_WAIT / config.TD_WAVE_POLL))
-        end = self._retry(cookie, "finish", (run_id,),
-                          {"TOWER_DEFENSE_WAVE_NOT_FINISHED": config.TD_WAVE_POLL,
-                           "SERVER_UNAVAILABLE": 2}, tries, request_id=req)
-        self._forget(cookie)
-        if not self._ok(end):
-            self.journal.log_throttled(("td-wave-end",), f"Fin de vague {wave} refusée : "
-                                       f"{end.get('code') or end.get('message')}",
-                                       "warning", every=3600, to=audience([cookie]))
-            return None
-        out = dict(end.get("value") or {})
-        out["_secs"] = time.time() - t0
-        self._remember(cookie, out.get("overview"))
-        return out
-
-    def choose_wave(self, data, brain):
-        """(vague, est_un_jalon) à jouer maintenant, ou None."""
-        record = data.get("recordJalon") or 0
-        p = force(data.get("towers") or [])
-        if p <= 0:
-            return None
-        if record < MAX_WAVE and not brain.lost_frontier(record + 1, p):
-            return record + 1, True
-        kills = data.get("killBitsToday") or {}
-        if record > 0 and (kills.get("bits") or 0) < (kills.get("maximumBits") or 0):
-            return brain.farm_wave(p, min(record, MAX_WAVE)), False
-        return None
-
-    def play(self, cookie, prefs):
-        """Une étape de jeu pour un compte. Renvoie True si une vague a été jouée."""
-        data = self.overview(cookie, max_age=0)
-        if not data or data.get("isReadOnly"):
-            return False
-        self._set_activity(cookie, "organise les tourelles")
-        data = self._arrange(cookie, data)
-        if prefs.get("autoTowerDefenseUpgrade"):
-            self._set_activity(cookie, "cherche le meilleur achat")
-            data = self._spend(cookie, data, prefs)
-        self._remember(cookie, data)
-
-        brain = self.brain(cookie)
-        pick = self.choose_wave(data, brain)
-        if not pick:
-            self._set_activity(cookie, "en attente : jalon bloqué et plafond de kills atteint")
-            return False
-        wave, frontier = pick
-        p = force(data.get("towers") or [])
-        speed = max(data.get("speeds") or [1])
-        kills = data.get("killBitsToday") or {}
-        self._set_activity(cookie, f"joue la vague {wave}" + (" (jalon)" if frontier else " (farm)"))
-        out = self.run_wave(cookie, wave, speed, expected=brain.duration(wave),
-                            mode=data.get("selectedMode") or "easy")
-        if out is None:
-            brain.observe(p, wave, False) if frontier else None  # évite de reboucler sur un refus
-            self._set_activity(cookie, f"vague {wave} refusée")
-            return False
-        won = out.get("outcome") == "won"
-        gained = out.get("bitsGained") or 0
-        secs = out.get("_secs") or 0
-        played = out.get("wave") or wave
-        brain.observe(p, played, won)
-        full = _full_rate_bits(gained, kills)
-        with self._lock:
-            if won and full is not None:
-                brain.measure(played, full, secs)
-            brain.history.append({"t": int(time.time()), "wave": played, "won": won,
-                                  "bits": gained, "frontier": frontier, "secs": round(secs, 1),
-                                  "record": bool(out.get("isNewRecord"))})
-        self._set_activity(cookie, f"vague {wave} {'gagnée' if won else 'perdue'}")
-        if frontier or out.get("isNewRecord"):
-            self.journal.log(f"Tower Defense : jalon {wave} {'franchi !' if won else 'raté'}"
-                             f"{f', +{gained} bits' if gained else ''}", to=audience([cookie]))
-        return True
-
-    def wave_loop(self):
-        while True:
-            played = False
-            try:
-                for u in self.store.users_with_cookie():
-                    prefs = u.get("prefs") or {}
-                    if prefs.get("autoTowerDefenseWaves"):
-                        played |= self.play(u.get("cookie"), prefs)
-                    elif prefs.get("autoTowerDefenseUpgrade"):
-                        data = self.overview(u.get("cookie"), max_age=0)
-                        if data and not data.get("isReadOnly"):
-                            self._remember(u.get("cookie"), self._spend(u.get("cookie"), data, prefs))
-            except Exception as e:
-                print(f"towerdefense waves: {e}", flush=True)
-            time.sleep(config.TD_WAVE_GAP if played else config.TD_WAVE_IDLE)
-
-    # -- collecte automatique
-    def loop(self):
-        while True:
-            time.sleep(config.TD_INTERVAL)
-            try:
-                self.collect_due()
-            except Exception as e:
-                print(f"towerdefense: {e}", flush=True)
-
-    def collect_due(self):
-        """Collecte pour chaque compte qui a activé l'option et dont les bits approchent du plafond."""
-        for u in self.store.users_with_cookie():
-            if not (u.get("prefs") or {}).get("autoTowerDefense"):
-                continue
-            cookie = u.get("cookie")
-            data = self.overview(cookie, max_age=0)
-            if not data or data.get("isReadOnly"):
-                continue
-            pending = data.get("pendingBits") or 0
-            yield_h = data.get("yieldPerHour") or 0
-            cap_at = _ts(data.get("idleCapReachedAt"))
-            near_cap = data.get("isIdleCapReached") or (
-                cap_at is not None and cap_at - time.time() < config.TD_INTERVAL * 2)
-            if pending <= 0:
-                continue
-            if near_cap or pending >= max(5, yield_h):
-                res = self.collect(cookie)
-                if not self._ok(res):
-                    self.journal.log_throttled(("td",),
-                                               f"Collecte Tower Defense refusée : {res.get('code') or res.get('message')}",
-                                               "warning", every=3600, to=audience([cookie]))
 
     # -- interface
     def snapshot(self, cookie, prefs=None):
@@ -617,7 +386,7 @@ class TowerDefense:
         if not data:
             return None
         prefs = prefs or {}
-        brain = self.brain(cookie)
+        brain = self.brain(cookie, data.get("selectedMode"))
         towers = data.get("towers") or []
         p = force(towers)
         horizon = _num(prefs.get("tdHorizonDays"), config.TD_HORIZON_DAYS, 1, 365)
@@ -625,25 +394,16 @@ class TowerDefense:
         cap_at = _ts(data.get("idleCapReachedAt"))
         kills = data.get("killBitsToday") or {}
         with self._lock:
-            act = self._activity.get(account_key(cookie))
             history = list(brain.history)[-24:]
         pred = brain.waves(p)
-        record = data.get("recordJalon") or 0
-        farm = None
-        if record > 0 and p > 0:
-            with self._lock:
-                fw = brain.best_farm(p, record)
-                known = [w for w in brain.farm if w <= fw]
-                bw = max(known, key=brain.rate, default=None)
-                if bw is not None:
-                    f = brain.farm[bw]
-                    farm = {"wave": bw, "bitsPerMin": round(brain.rate(bw) * 60, 1),
-                            "secs": round(f[1], 1), "tested": len(known), "top": fw}
+        adv = advise(data, brain, horizon, keep)
+        rnd = lambda o: {k: (round(v, 2) if isinstance(v, float) else v) for k, v in o.items()}  # noqa: E731
         return {
             "bits": data.get("bitBalance"),
             "pending": data.get("pendingBits"),
             "yieldPerHour": data.get("yieldPerHour"),
             "recordJalon": data.get("recordJalon"),
+            "mode": data.get("selectedMode"),
             "totalPower": data.get("totalPower"),
             "totalDps": data.get("totalDamagePerSecond"),
             "idleCapHours": data.get("idleCapHours"),
@@ -658,11 +418,12 @@ class TowerDefense:
             "maximumSlots": data.get("maximumSlots"),
             "nextSlotCost": data.get("nextSlotCost"),
             "towers": [{
-                "id": t["id"], "name": t["type"]["name"], "typeId": t["type"]["id"],
+                "id": t["id"], "name": _name(t), "typeId": (t.get("type") or {}).get("id"),
                 "rarity": t.get("rarity"), "level": t.get("level"), "slot": t.get("slot"),
+                "stars": t.get("stars") or 0, "permanent": bool(t.get("isPermanent")),
                 "dps": round(_dps(t)), "range": t.get("rangeTiles"), "upgradeCost": t.get("upgradeCost"),
-                "recycleValue": t.get("recycleValue"), "effect": t["type"].get("effect"),
-                "sprite": t["type"].get("sprite"),
+                "recycleValue": t.get("recycleValue"), "effect": (t.get("type") or {}).get("effect"),
+                "sprite": (t.get("type") or {}).get("sprite"),
                 "strength": round(strength(t, t["slot"])) if t.get("slot") is not None else None,
             } for t in towers],
             "map": {"w": MAP_W, "h": MAP_H, "path": PATH, "slots": SLOTS},
@@ -674,29 +435,14 @@ class TowerDefense:
                 "frontierBlocked": brain.lost_frontier((data.get("recordJalon") or 0) + 1, p),
                 "horizonDays": horizon,
                 "keepBits": keep,
-                "push": bool(prefs.get("tdPush")),
-                "farm": farm,
+                "farmWave": adv["farmWave"],
                 "bitsPerDay": round((data.get("yieldPerHour") or 0) * 24 + (kills.get("maximumBits") or 0)),
-                "options": [{k: (round(v, 2) if isinstance(v, float) else v) for k, v in o.items()}
-                            for o in plan(data, brain, horizon, keep)[:6]],
-                "activity": act[1] if act else None,
-                "activityAge": round(time.time() - act[0]) if act else None,
+                "options": [rnd(o) for o in adv["buy"][:8]],
+                "layout": rnd(adv["layout"]) if adv["layout"] else None,
+                "sell": adv["sell"][:8],
                 "history": history,
             },
         }
-
-
-def _full_rate_bits(gained, kills):
-    """Bits d'une vague ramenés au plein tarif (au-delà de fullRateBits un kill paie 1/4).
-
-    None si la mesure est faussée par le plafond du jour ou si le compteur est inconnu."""
-    b0, full, cap = kills.get("bits"), kills.get("fullRateBits"), kills.get("maximumBits")
-    if b0 is None or not full:
-        return float(gained)
-    if cap and b0 + gained >= cap:
-        return None
-    at_full = max(0, min(gained, full - b0))
-    return at_full + (gained - at_full) * 4
 
 
 def _num(v, default, lo, hi):

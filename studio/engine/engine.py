@@ -1,20 +1,21 @@
-"""Engine : assemble les composants du moteur et expose l'état pour l'interface."""
+"""Engine : assemble les composants du moteur et expose l'état pour l'interface.
+
+LECTURE SEULE (règle Codawar) : le moteur lit les canvas, le Tower Defense et les coffres,
+calcule et prévient. Il ne pose aucun pixel et n'agit jamais à la place du joueur.
+"""
 
 import threading
 import time
 
 from .. import config
-from ..schedule import within_schedule
+from ..notify import Notifier
 from .board import BoardCache
 from .cookies import CookieResolver
-from .defense import DefenseMode
 from .guard import Guard
 from .journal import Journal, audience
 from .loot import LootService
+from .reminders import Reminders
 from .towerdefense import TowerDefense
-from .pace import AccountPacer
-from .pixel_queue import PixelQueue, SOURCE_MANUAL
-from .placer import Placer
 from .snapshots import Snapshotter
 from .stats import StatsTracker
 from .wallet import REFILL_INTERVAL, WalletTracker
@@ -23,6 +24,7 @@ from .wallet import REFILL_INTERVAL, WalletTracker
 class Engine:
     def __init__(self, store, client, directory):
         self.store = store
+        self.client = client
         settings = lambda: store.settings  # noqa: E731 — lecture à chaud des réglages
         runtime = store.runtime or {}
 
@@ -33,28 +35,51 @@ class Engine:
         self.boards = BoardCache(client, self.cookies.any)
         self.boards.subscribe(lambda canvas, b: self.wallet.observe(canvas, b["account"], b["wallet"], b["t"]))
         self.boards.subscribe(self.stats.observe)
-        self.queue = PixelQueue()
-        self.pacer = AccountPacer()  # cadence 3 px/s : poses et outils de destruction
-        self.defense = DefenseMode()
-        self.placer = Placer(client, self.queue, self.boards, self.wallet, self.journal, settings, self.pacer)
-        self.placer.restore_counters(runtime)
-        self.guard = Guard(store, self.boards, self.queue, self.defense, self.journal,
-                           directory, self.cookies, settings, self.wallet, self.pacer)
+        self.guard = Guard(store, self.boards, self.journal, directory, self.cookies, settings)
         self.snapshotter = Snapshotter(self.boards, store)
-        self.loot = LootService(client, store, self.journal, self.pacer)
+        self.loot = LootService(client, store, self.journal)
         self.td = TowerDefense(client, store, self.journal, settings, runtime)
+        self.notifier = Notifier(store, self.journal)
+        self.reminders = Reminders(store, self.loot, self.td, self.wallet, self.guard,
+                                   self.notifier, self.journal)
+        self.guard.on_vandal = self._alert_vandal
+        client.on_halt = self._alert_halt
+        client.on_expired = self._alert_expired
+
+    # -- alertes (le joueur agit lui-même sur le site)
+    def _alert_vandal(self, layer, a):
+        url = f"https://{config.CODAWAR_HOST}/canvas/{a['canvas']}"
+        self.notifier.send(
+            self.guard.layer_uids(layer), ("vandal", layer["id"]),
+            f"Vandalisme : « {a['layer']} »",
+            f"{a['count']} pixels écrasés par {a['who']} sur « {a['canvas']} ». "
+            f"{a['missing']} pixel(s) à reposer.\n{url}",
+            every=config.ALERT_VANDAL_EVERY, priority=4)
+
+    def _alert_halt(self, reason):
+        self.journal.log(f"Lectures Codawar arrêtées : {reason}", "error")
+        self.notifier.send(
+            [u["id"] for u in self.store.users_with_cookie()], ("halt",),
+            "Codawar demande une vérification",
+            f"{reason}. L'outil ne lit plus rien tant que ce n'est pas fait.",
+            every=3600, priority=5)
+
+    def _alert_expired(self, cookie):
+        uids = [u["id"] for u in self.store.users_with_cookie() if u.get("cookie") == cookie]
+        self.journal.log_throttled(("expired",), "Cookie Codawar expiré : reconnecte-toi sur le site "
+                                   "puis recolle-le dans Réglages", "error", every=3600,
+                                   to=audience([cookie], uids))
+        self.notifier.send(uids, ("expired",), "Cookie Codawar expiré",
+                           "Reconnecte-toi sur le site puis recolle le cookie dans Réglages : "
+                           "la surveillance est à l'arrêt.", every=6 * 3600, priority=4)
 
     # -- tâches de fond
     def start(self):
-        for _ in range(config.WORKERS):
-            _spawn(self.placer.worker)
         _spawn(self.guard.loop)
         _spawn(self._persist_loop)
         _spawn(self._stats_loop)
         _spawn(self.snapshotter.loop)
-        _spawn(self.loot.loop)
-        _spawn(self.td.loop)
-        _spawn(self.td.wave_loop)
+        _spawn(self.reminders.loop)
 
     def _persist_loop(self):
         while True:
@@ -78,47 +103,13 @@ class Engine:
                 print(f"stats_loop: {e}", flush=True)
 
     def persist(self):
-        """Sauvegarde l'état d'exécution (compteurs, stats, carte de chaleur, journal)."""
-        data = {**self.placer.counters(), "counts": self.placer.counts_runtime(),
-                **self.stats.to_runtime(), **self.td.to_runtime(), "logs": self.journal.entries()}
+        """Sauvegarde l'état d'exécution (stats, carte de chaleur, cerveau TD, journal)."""
+        data = {**self.stats.to_runtime(), **self.td.to_runtime(), "logs": self.journal.entries()}
         self.store.save_runtime(data)
 
-    # -- actions
-    def enqueue(self, canvas, pixels, cookie, front=False):
-        """Pixels posés avec CE cookie (jamais celui d'un autre compte)."""
-        if not cookie:
-            return 0
-        return self.queue.enqueue(canvas, pixels, front=front, source=SOURCE_MANUAL, cookie=cookie)
-
-    def clear_queue(self, cookie):
-        """Vide la file d'UN compte ; les pixels des calques reviennent au prochain tour de garde."""
-        n = self.queue.clear({cookie}) if cookie else 0
-        self.journal.log(f"File vidée ({n} pixels)", "warning", to=audience([cookie]))
-
     # -- état pour l'interface
-    def _blocked_reason(self, canvas, cookies):
-        """Raison pour laquelle la file de ce compte n'avance pas (None si elle avance)."""
-        if not cookies:
-            return "pas de cookie Codawar"
-        if all(self.pacer.is_expired(c) for c in cookies):
-            return "cookie Codawar expiré — recolle-le dans Réglages"
-        backoff = self.placer.backoff_remaining(canvas, cookies)
-        if all(self.placer.is_paused(c) for c in cookies):
-            return "en pause"
-        if not within_schedule(self.store.settings):
-            return "minuteur : hors plage horaire"
-        if self.boards.is_closed(canvas):
-            return "canvas fermé"
-        if backoff > 0 and self.queue.count_for(canvas, cookies):
-            lr = self.placer.last_reject_for(canvas, cookies) or {}
-            w = self.wallet.snapshot(canvas, cookies)
-            if w["credits"] == 0 and not w["unlimited"]:
-                return f"plus de crédit — prochain dans {fmt_wait(backoff)}"
-            return f"attente {fmt_wait(backoff)} — {lr.get('message') or lr.get('code') or 'crédits/limite'}"
-        return None
-
     def layer_eta(self, layer_ids=None):
-        """Secondes estimées avant la fin de chaque calque actif (de layer_ids si donné).
+        """Secondes estimées avant d'avoir assez de crédits pour finir chaque calque actif.
 
         Les calques d'un même compte sur un même canvas partagent ses crédits :
         on additionne leurs pixels manquants. Règle Codawar : 1 crédit / 5 min, max 100.
@@ -130,9 +121,8 @@ class Engine:
                 continue
             cookie = self.cookies.for_owner(l.get("owner"))
             if not cookie:
-                continue  # sans cookie, rien n'est posé : pas d'estimation
-            g = groups.setdefault((l["canvas"], cookie), [])
-            g.append(l["id"])
+                continue
+            groups.setdefault((l["canvas"], cookie), []).append(l["id"])
         out = {}
         for (canvas, cookie), ids in groups.items():
             rem = sum(missing.get(i, 0) for i in ids)
@@ -141,22 +131,18 @@ class Engine:
             acc = self.wallet.account(canvas, cookie)
             if not acc:
                 continue
-            speed = max(self.placer.rate(canvas, {cookie}), 1.0)  # pixels/s quand il y a des crédits
-            if acc["unlimited"]:
-                eta = rem / speed
+            credits = max(0, acc["credits"] or 0)
+            if acc["unlimited"] or rem <= credits:
+                eta = 0
             else:
-                credits = max(0, acc["credits"] or 0)
-                if rem <= credits:
-                    eta = rem / speed
-                else:
-                    first = acc["nextIn"] if acc["nextIn"] is not None else REFILL_INTERVAL
-                    eta = credits / speed + max(0.0, first) + (rem - credits - 1) * REFILL_INTERVAL
+                first = acc["nextIn"] if acc["nextIn"] is not None else REFILL_INTERVAL
+                eta = max(0.0, first) + (rem - credits - 1) * REFILL_INTERVAL
             for i in ids:
                 out[i] = round(eta)
         return out
 
     def status(self, canvas, user):
-        """État vu par UN compte : sa file, son débit, son solde, son journal, ses calques.
+        """État vu par UN compte : son solde, son journal, ses calques.
 
         Rien d'un autre compte n'y figure (sauf les calques des projets dont il est membre).
         """
@@ -166,30 +152,16 @@ class Engine:
         missing = self.guard.layer_missing or {}
         alert = self.guard.vandal_alert
         return {
-            "paused": bool(cookie) and self.placer.is_paused(cookie),
-            "queue": self.queue.count_for(None, cookies),
-            "queueHere": self.queue.count_for(canvas, cookies),
-            "blocked": self._blocked_reason(canvas, cookies),
-            "lastReject": self.placer.last_reject_for(canvas, cookies),
+            "readOnly": True,
+            "halted": self.client.halted,
+            "closed": self.boards.is_closed(canvas),
             **self.wallet.snapshot(canvas, cookies),
-            "inflight": self.placer.inflight_for(cookies),
-            "rate": self.placer.rate(canvas, cookies),
-            "rateAll": self.placer.rate(None, cookies),
-            **self.placer.counters(cookies),
-            "backoff": self.placer.backoff_remaining(canvas, cookies),
             "layerEta": self.layer_eta(mine),
             "logs": self.journal.entries(audience(cookies, [user["id"]])),
-            "pending": self.queue.pending_for(canvas, cookies),
             "layerMissing": {lid: n for lid, n in missing.items() if lid in mine},
             "vandalAlert": alert if alert and alert.get("layerId") in mine else None,
-            "defending": self.defense.remaining(),
-            "posting": within_schedule(self.store.settings),
             "nextGuard": self.guard.next_run_in(),
         }
-
-
-def fmt_wait(sec):
-    return f"{sec} s" if sec < 60 else f"{sec // 60} min {sec % 60:02d} s"
 
 
 def _spawn(target, *args):

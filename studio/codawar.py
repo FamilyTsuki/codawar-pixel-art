@@ -1,4 +1,9 @@
-"""Client HTTP du site Codawar (API REST /api/v1)."""
+"""Client HTTP du site Codawar (API REST /api/v1), en LECTURE SEULE.
+
+Règle Codawar : aucun programme ne doit poser de pixel, réclamer de coffre, ouvrir de
+lootbox ni jouer au Tower Defense à la place du joueur. Ce client ne sait donc envoyer
+que des GET : toute autre méthode est refusée avant d'atteindre le réseau.
+"""
 
 import http.client
 import json
@@ -11,6 +16,8 @@ from . import config
 COOKIE_NAME = "codawar_session"
 SESSION_EXPIRED = "SESSION_EXPIRED"          # code historique, attendu par le moteur
 SERVER_UNAVAILABLE = "SERVER_UNAVAILABLE"    # 5xx : comme le client du site
+HUMAN_CHECK = "HUMAN_CHECK"                  # vérification « humain » demandée par l'équipe
+ALLOWED_METHODS = frozenset({"GET"})
 
 
 def normalize_cookie(raw):
@@ -54,14 +61,29 @@ class CodawarClient:
     def __init__(self, host=config.CODAWAR_HOST):
         self.host = host
         self._local = threading.local()
+        self.halted = None      # raison de l'arrêt (vérification demandée par l'équipe), sinon None
+        self.on_halt = None     # fn(raison) : prévenir les joueurs
+        self.on_expired = None  # fn(cookie) : session Codawar expirée
+
+    def halt(self, reason):
+        """Coupe toutes les lectures : on ne contourne jamais une vérification Codawar."""
+        first = not self.halted
+        self.halted = reason
+        if first:
+            print(f"codawar: lectures arrêtées — {reason}", flush=True)
+            _call(self.on_halt, reason)
+
+    def resume(self):
+        self.halted = None
 
     def get(self, path, cookie, timeout=15):
         return self.request("GET", path, cookie, timeout=timeout)
 
-    def post(self, path, body, cookie, timeout=15):
-        return self.request("POST", path, cookie, body=body if body is not None else {}, timeout=timeout)
-
-    def request(self, method, path, cookie, body=None, timeout=15):
+    def request(self, method, path, cookie, timeout=15):
+        if method.upper() not in ALLOWED_METHODS:
+            raise ReadOnlyViolation(f"{method} {path} refusé : l'outil est en lecture seule")
+        if self.halted:
+            return {"status": "error", "code": HUMAN_CHECK, "message": self.halted}
         headers = {
             "Accept": "application/json",
             "Origin": f"https://{self.host}",
@@ -70,18 +92,16 @@ class CodawarClient:
             "User-Agent": config.USER_AGENT,
             "Connection": "keep-alive",
         }
-        data = None
-        if method != "GET":
-            data = json.dumps(body).encode("utf-8")
-            headers["Content-Type"] = "application/json"
-            headers["x-codawar-request"] = "1"  # en-tête anti-CSRF envoyé par le site
-        url = config.API_PREFIX + path
+        res = self._fetch(method, config.API_PREFIX + path, headers, timeout)
+        if res.get("code") == SESSION_EXPIRED:
+            _call(self.on_expired, cookie)
+        return res
+
+    def _fetch(self, method, url, headers, timeout):
         for attempt in range(2):  # 2e essai si la connexion réutilisée a été fermée
             try:
-                return self._send(method, url, data, headers, timeout)
+                return self._send(method, url, headers, timeout)
             except TimeoutError as e:
-                # pas de 2e essai : Codawar a peut-être déjà reçu la requête, la renvoyer
-                # ferait une pose de plus hors cadence (avertissement de vitesse)
                 self._reset_connection()
                 return _error(str(e))
             except (http.client.HTTPException, OSError) as e:
@@ -91,12 +111,12 @@ class CodawarClient:
             except Exception as e:  # réponse illisible, etc.
                 return _error(str(e))
 
-    def _send(self, method, url, data, headers, timeout):
+    def _send(self, method, url, headers, timeout):
         conn = getattr(self._local, "conn", None)
         if conn is None:
             conn = self._local.conn = http.client.HTTPSConnection(self.host, timeout=timeout)
         conn.timeout = timeout
-        conn.request(method, url, body=data, headers=headers)
+        conn.request(method, url, headers=headers)
         resp = conn.getresponse()
         raw = resp.read()
         try:
@@ -108,6 +128,8 @@ class CodawarClient:
         p = payload if isinstance(payload, dict) else {}
         code = p.get("code") if isinstance(p.get("code"), str) else ""
         message = p.get("message") if isinstance(p.get("message"), str) else ""
+        if HUMAN_CHECK in code.upper():
+            self.halt("vérification demandée par Codawar : réponds-y sur le site, puis recolle ton cookie")
         if resp.status >= 500:
             return {"status": "error", "code": code or SERVER_UNAVAILABLE, "httpStatus": resp.status,
                     "message": message or f"HTTP {resp.status}: {resp.reason}"}
@@ -115,7 +137,7 @@ class CodawarClient:
             code = SESSION_EXPIRED
             message = message or "session Codawar expirée : reconnectez-vous et recollez le cookie"
         elif resp.status == 429 and not code:
-            code = "PLACEMENT_RATE_LIMITED"
+            code = "RATE_LIMITED"
         return {"status": "rejected", "code": code or f"HTTP_{resp.status}", "httpStatus": resp.status,
                 "message": message or f"HTTP {resp.status}: {resp.reason}"}
 
@@ -136,6 +158,19 @@ class CodawarClient:
     def me(self, cookie):
         """Joueur connecté : nickname, role, ban, timeout, mustAcceptRules…"""
         return self.get("/me", cookie)
+
+
+class ReadOnlyViolation(RuntimeError):
+    """Tentative d'envoyer à Codawar autre chose qu'une lecture (GET)."""
+
+
+def _call(hook, *args):
+    """Appelle un crochet sans laisser une erreur d'alerte casser une lecture."""
+    if hook:
+        try:
+            hook(*args)
+        except Exception as e:
+            print(f"codawar hook: {e}", flush=True)
 
 
 def _error(message):
@@ -183,6 +218,8 @@ class CanvasDirectory:
         except Exception:
             return
         if res.get("status") == "success":
+            if (res.get("value") or {}).get("humanCheck"):
+                self.client.halt("vérification demandée par Codawar : réponds-y sur le site, puis recolle ton cookie")
             nick = (res.get("value") or {}).get("nickname")
             if isinstance(nick, str) and nick:
                 self._nick[cookie] = nick[:40]

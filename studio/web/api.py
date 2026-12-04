@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from .. import config
 from ..palette import COLOR_INDEX
 from ..codawar import normalize_cookie
+from ..notify import NotifyError, clean_config
 from ..security import check_pw, session_cookie
 from ..engine.journal import audience
 from ..engine.snapshots import decode_grid
@@ -68,9 +69,6 @@ ROUTES = {
     ("POST", "/api/sprites/save"): Route("save_sprite"),
     ("POST", "/api/sprites/delete"): Route("delete_sprite"),
     ("POST", "/api/canvas"): Route("canvas"),
-    ("POST", "/api/place"): Route("place"),
-    ("POST", "/api/queue/clear"): Route("clear_queue"),
-    ("POST", "/api/pause"): Route("pause"),
     ("POST", "/api/guard/run"): Route("run_guard"),
     ("POST", "/api/settings"): Route("settings"),
     ("POST", "/api/layers/save"): Route("save_layer"),
@@ -89,11 +87,10 @@ ROUTES = {
     ("POST", "/api/projects/link/revoke"): Route("project_link_revoke"),
     ("POST", "/api/layers/project"): Route("layer_project"),
     ("GET", "/api/loot"): Route("loot"),
-    ("POST", "/api/loot/claim"): Route("loot_claim"),
-    ("POST", "/api/loot/open"): Route("loot_open"),
-    ("POST", "/api/tool/use"): Route("tool_use"),
     ("GET", "/api/td"): Route("td"),
-    ("POST", "/api/td/collect"): Route("td_collect"),
+    ("GET", "/api/notify"): Route("notify_get"),
+    ("POST", "/api/notify"): Route("notify_save"),
+    ("POST", "/api/notify/test"): Route("notify_test"),
 }
 
 
@@ -142,7 +139,8 @@ class Api:
             return Response({"auth": False, "backend": self.store.backend_name})
         return Response({"auth": True, "username": user["username"], "hasCookie": bool(user.get("cookie")),
                          "canvas": user.get("canvas", self.store.settings["canvas"]),
-                         "prefs": user.get("prefs", {}), "backend": self.store.backend_name})
+                         "prefs": {k: v for k, v in (user.get("prefs") or {}).items() if k != "notify"},
+                         "backend": self.store.backend_name})
 
     def register(self, req):
         un, pw = (req.body.get("username") or "").strip(), req.body.get("password") or ""
@@ -167,12 +165,19 @@ class Api:
     def account(self, req):
         """Cookie Codawar + canvas par défaut + préférences du compte."""
         u, values = req.user, req.body
+        if isinstance(values.get("prefs"), dict):  # les cibles d'alerte ne changent que via /api/notify
+            prefs = {k: v for k, v in values["prefs"].items() if k != "notify"}
+            if (u.get("prefs") or {}).get("notify"):
+                prefs["notify"] = u["prefs"]["notify"]
+            values = {**values, "prefs": prefs}
         if "cookie" in values:  # tolère guillemets, préfixe, clé absente
             try:
                 values = {**values, "cookie": normalize_cookie(values.get("cookie"))}
             except ValueError as e:
                 return fail(400, str(e))
         self.store.update_account(u, values)
+        if values.get("cookie"):  # nouveau cookie : la vérification a pu être passée sur le site
+            self.engine.client.resume()
         if u.get("cookie"):  # apprend le pseudo Codawar de ce cookie
             self.directory.learn_async(u["cookie"], u["canvas"])
         return Response({"success": True, "hasCookie": bool(u.get("cookie")), "canvas": u.get("canvas")})
@@ -194,6 +199,7 @@ class Api:
             cookie = self._cookie(req)
         if not cookie:
             return Response({"success": False, "message": "aucun cookie à tester"})
+        self.engine.client.resume()  # test manuel : on retente même après une vérification
         canvas = self._canvas(req, req.body.get("canvas"))
         res = self.engine.boards.client.canvas(cookie, canvas, timeout=20)
         if res.get("status") != "success":
@@ -255,7 +261,7 @@ class Api:
         p, err = self.store.project_invite(req.body.get("id"), req.user["id"], req.body.get("username"))
         if err:
             return Response({"success": False, "message": err})
-        self.engine.guard.drop_targets()  # les crédits du nouveau membre entrent dans le pot
+        self.engine.guard.kick()  # recompte les pixels manquants des calques du projet
         self.engine.journal.log(f"« {req.body.get('username')} » rejoint le projet « {p['name']} »",
                                 to=audience(uids=p["members"]))
         return Response({"success": True, "project": self._project_view(p, req.user["id"])})
@@ -264,13 +270,13 @@ class Api:
         p, err = self.store.project_remove(req.body.get("id"), req.user["id"], req.body.get("member"))
         if err:
             return Response({"success": False, "message": err})
-        self.engine.guard.drop_targets()
+        self.engine.guard.kick()
         return Response({"success": True, "project": self._project_view(p, req.user["id"])})
 
     def project_delete(self, req):
         if not self.store.delete_project(req.body.get("id"), req.user["id"]):
             return fail(403, "seul le créateur peut supprimer")
-        self.engine.guard.drop_targets()
+        self.engine.guard.kick()
         return ok()
 
     def project_link(self, req):
@@ -305,7 +311,7 @@ class Api:
         p, err = self.store.redeem_invite(req.body.get("token"), req.user["id"])
         if err:
             return Response({"success": False, "message": err})
-        self.engine.guard.drop_targets()  # les crédits du nouveau membre entrent dans le pot
+        self.engine.guard.kick()  # recompte les pixels manquants des calques du projet
         self.engine.journal.log(f"« {req.user['username']} » rejoint « {p['name']} » par lien",
                                 to=audience(uids=p["members"]))
         return Response({"success": True, "project": self._project_view(p, req.user["id"])})
@@ -324,40 +330,17 @@ class Api:
         else:
             layer.pop("project", None)
         self.store.upsert_layer(layer)
-        self.engine.guard.drop_targets()
+        self.engine.guard.kick()
         return Response({"success": True})
 
-    # ---------------------------------------------------------------- coffres / inventaire / outils
+    # ---------------------------------------------------------------- coffres / inventaire (lecture)
     def loot(self, req):
         data = self.engine.loot.overview(self._cookie(req), max_age=0 if req.query.get("fresh") else config.LOOT_CACHE_TTL)
         if not data:
             return Response({"success": False, "message": "boutique Codawar illisible (cookie Codawar ?)"})
         player = data.get("player") or {}
         return Response({"success": True, "overview": data.get("overview"),
-                         "player": {k: player.get(k) for k in ("nickname", "timeout", "ban", "mustAcceptRules")},
-                         "tools": config.DESTRUCTION_TOOLS})
-
-    def loot_claim(self, req):
-        kind = req.body.get("kind")
-        if kind not in ("daily", "hourly"):
-            return fail(400, "kind = daily | hourly")
-        return Response(self.engine.loot.claim(self._cookie(req), kind))
-
-    def loot_open(self, req):
-        tier = req.body.get("tier")
-        return Response(self.engine.loot.open_lootboxes(self._cookie(req), bool(req.body.get("many")),
-                                                        tier if isinstance(tier, str) and tier else None))
-
-    def tool_use(self, req):
-        tool = req.body.get("tool")
-        if tool not in config.DESTRUCTION_TOOLS:
-            return fail(400, "outil inconnu")
-        try:
-            col, row = int(req.body["col"]), int(req.body["row"])
-        except (KeyError, TypeError, ValueError):
-            return fail(400, "case invalide")
-        return Response(self.engine.loot.use_tool(self._cookie(req), self._canvas(req, req.body.get("canvas")),
-                                                  tool, col, row))
+                         "player": {k: player.get(k) for k in ("nickname", "timeout", "ban", "mustAcceptRules")}})
 
     # ---------------------------------------------------------------- tower defense
     def td(self, req):
@@ -366,8 +349,24 @@ class Api:
             return Response({"success": False, "message": "Tower Defense illisible (cookie Codawar ?)"})
         return Response({"success": True, **snap})
 
-    def td_collect(self, req):
-        return Response(self.engine.td.collect(self._cookie(req)))
+    # ---------------------------------------------------------------- alertes
+    def notify_get(self, req):
+        return Response({"success": True, **clean_config((req.user.get("prefs") or {}).get("notify"))})
+
+    def notify_save(self, req):
+        try:
+            cfg = clean_config(req.body)
+        except NotifyError as e:
+            return fail(400, str(e))
+        prefs = {**(req.user.get("prefs") or {}), "notify": cfg}
+        self.store.update_account(req.user, {"prefs": prefs})
+        return Response({"success": True, **cfg})
+
+    def notify_test(self, req):
+        results = self.engine.notifier.test(req.user)
+        if not results:
+            return fail(400, "aucune cible configurée")
+        return Response({"success": all(v is None for v in results.values()), "results": results})
 
     def canvases(self, req):
         lst = self.directory.list(self._cookie(req), self._canvas(req))
@@ -437,27 +436,7 @@ class Api:
                          "owners": owners, "cells": cells,
                          "wallet": board["wallet"], "closure": board.get("closure")})
 
-    # ---------------------------------------------------------------- moteur
-    def place(self, req):
-        ck = self._cookie(req)
-        if not ck:
-            return fail(400, "ajoute ton cookie Codawar dans Réglages")
-        canvas = self._canvas(req, req.body.get("canvas"))
-        n = self.engine.enqueue(canvas, req.body.get("pixels", []), ck, front=req.body.get("front", True))
-        return Response({"success": True, "queued": n})
-
-    def clear_queue(self, req):
-        self.engine.clear_queue(self._cookie(req))  # seulement la file de ce compte
-        return ok()
-
-    def pause(self, req):
-        ck = self._cookie(req)
-        if not ck:
-            return fail(400, "ajoute ton cookie Codawar dans Réglages")
-        paused = bool(req.body.get("paused", True))
-        self.engine.placer.set_paused(ck, paused)  # seulement les poses de ce compte
-        return Response({"success": True, "paused": paused})
-
+    # ---------------------------------------------------------------- surveillance
     def run_guard(self, req):
         self.engine.guard.kick()
         return ok()
@@ -499,15 +478,12 @@ class Api:
             if pid and not self.store.is_member(uid, pid):
                 return fail(403, "pas membre de ce projet")
         self.store.upsert_layer(layer)
-        if old and _layer_moved_or_disabled(old, layer):
-            self.engine.guard.drop_targets()
-        else:
-            self.engine.guard.kick()
+        self.engine.guard.kick()
         return ok()
 
     def delete_layer(self, req):
         self.store.delete_layer_of(req.user["id"], req.body.get("id"))
-        self.engine.guard.drop_targets()
+        self.engine.guard.kick()
         return ok()
 
     def reorder_layers(self, req):
@@ -515,9 +491,3 @@ class Api:
         self.engine.guard.kick()
         return ok()
 
-
-def _layer_moved_or_disabled(old, new):
-    """Les anciennes cibles du calque ne sont plus valables."""
-    disabled = old.get("active") and not new.get("active")
-    moved = old.get("x") != new.get("x") or old.get("y") != new.get("y")
-    return disabled or moved
