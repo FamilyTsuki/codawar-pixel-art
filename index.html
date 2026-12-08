@@ -731,6 +731,10 @@
         border-radius: 8px;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
       }
+      .dd-menu {
+        position: fixed;
+        z-index: 200;
+      }
       #tools .tg-menu {
         left: calc(100% + 8px);
         top: 0;
@@ -763,14 +767,6 @@
       .dd {
         position: relative;
         display: inline-flex;
-      }
-      .dd-menu {
-        top: calc(100% + 4px);
-        left: 0;
-      }
-      .dd-menu.right {
-        left: auto;
-        right: 0;
       }
       .dd-menu hr {
         border: 0;
@@ -2540,7 +2536,30 @@ CODA</textarea
               .join("")
           : '<div class="hint">Aucun calque sur ce canvas.</div>';
         renderTodo();
+        placeLayerMenu();
       }
+      function placeLayerMenu() {
+        const menu = $("layers").querySelector(".dd-menu");
+        if (!menu) return;
+        const btn = menu.parentElement?.querySelector('button[data-a="menu"]');
+        if (!btn) return;
+        const br = btn.getBoundingClientRect();
+        const mr = menu.getBoundingClientRect();
+        const rawLeft = menu.classList.contains("right") ? br.right - mr.width : br.left;
+        const left = Math.max(8, Math.min(rawLeft, window.innerWidth - mr.width - 8));
+        const top =
+          br.bottom + 4 + mr.height <= window.innerHeight - 8
+            ? br.bottom + 4
+            : Math.max(8, br.top - mr.height - 4);
+        menu.style.left = `${left}px`;
+        menu.style.top = `${top}px`;
+      }
+      $("side").addEventListener("scroll", () => {
+        if (S.layerMenu) {
+          S.layerMenu = null;
+          renderLayersList();
+        }
+      });
       // menu déroulant d'un calque (état gardé dans S.layerMenu : la liste est souvent redessinée)
       function layerMenu(l, name, label, items, right) {
         const open = S.layerMenu === l.id + ":" + name;
